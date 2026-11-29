@@ -469,6 +469,11 @@ validation; this history and its tokens are never returned in check/renew
 results, background summaries or OAuth status. Token-endpoint errors use fixed
 public messages. Scheduled invalid cleanup also rechecks generation/ownership.
 
+Outlook check and renew return jobId in synchronous responses. Pass
+background: true to receive 202 with job.id. Admins can poll GET
+/api/batch-jobs/:id and use POST /api/batch-jobs/:id/retry-unknown on a terminal
+batch with retryableUnknown > 0. Use the returned job.id for the next round.
+
 ### iCloud / Hide My Email
 
 Mints @icloud.com addresses through iCloud+ Hide My Email, so the Apple ID must
