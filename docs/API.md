@@ -4,6 +4,8 @@ Multi-provider temporary email aggregation service. All endpoints return JSON.
 
 Base URL: `http://localhost:3100`
 
+Outlook 批量检测、续期和补跑请见 [Outlook 批次补跑（中文）](#outlook-retry-zh)。
+
 ## Time contract
 
 - Time-point fields (including snake_case DB metadata) are UTC ISO datetimes
@@ -1290,6 +1292,7 @@ temporal `leaseId` / `leaseState` classification as the mailbox list.
 
 For large batches, use the [background task mode](#background-pool-tasks-admin)
 to avoid reverse-proxy/Cloudflare request timeouts. The admin UI uses this mode.
+Use the batch ID to [retry unknown results](#outlook-retry).
 
 **Request** (JSON, optional):
 ```json
@@ -1300,10 +1303,11 @@ Omit to check all accounts.
 **Response 200**:
 ```json
 {
-  "checked": 10,
-  "valid": 7,
+  "jobId": "outlook-check-job-id",
+  "checked": 4,
+  "valid": 2,
   "invalid": 1,
-  "unknown": 2,
+  "unknown": 1,
   "results": [
     { "email": "imap-user@outlook.com", "valid": true, "status": "valid", "apiType": "imap" },
     { "email": "graph-user@outlook.com", "valid": true, "status": "valid", "apiType": "graph" },
@@ -1330,12 +1334,14 @@ unassigned short-term account that is still invalid before deleting it.
 ### POST /api/outlook/renew — Renew Tokens
 
 Supports the same [background task mode](#background-pool-tasks-admin).
+Use the batch ID to [retry unknown results](#outlook-retry).
 
 **Request** (JSON, optional — same as check).
 
 **Response 200**:
 ```json
 {
+  "jobId": "outlook-renew-job-id",
   "total": 3,
   "renewed": 1,
   "failed": 2,
@@ -1566,7 +1572,9 @@ upstream network request. Example:
     "status": "running",
     "total": 1769,
     "completed": 0,
-    "summary": { "valid": 0, "invalid": 0, "unknown": 0, "renewed": 0, "failed": 0 },
+    "summary": { "valid": 0, "invalid": 0, "unknown": 0, "renewed": 0, "failed": 0, "revalidated": 0, "skipped": 0 },
+    "retryableUnknown": 0,
+    "retryOf": null,
     "error": "",
     "createdAt": "2026-10-10T15:00:00.000Z",
     "updatedAt": "2026-10-10T15:00:00.000Z"
@@ -1582,7 +1590,8 @@ Missing IDs return 404; an invalid pool returns 400.
 
 `kind` is `outlook-check`, `outlook-renew` or `yyds-check`. Terminal states are
 `completed`, `failed`, and `interrupted`. Progress and aggregate counts persist
-in SQLite; credentials and per-account results are never saved in task records.
+in SQLite. Outlook also saves an email and the next action for each recorded
+unknown. Job snapshots expose aggregate counts only.
 For renewal, `renewed` means a refresh token rotated and `failed` means it did
 not rotate, matching the existing synchronous contract; capability counts
 (`valid`/`invalid`/`unknown`) describe the mailbox check separately.
@@ -1597,10 +1606,72 @@ counts; arbitrary upstream error text is not included in task state.
 Closing or refreshing the browser leaves the task running. Transient polling
 errors are retried. If the server restarts, unfinished tasks become
 `interrupted` with their last persisted counts; they are not automatically
-replayed because token renewals may already have taken effect upstream. Start
-a new task explicitly to retry. API calls that omit `background` retain their
-original 200 response and per-account results, and still wait for completion;
-they return 409 if another task already owns that pool.
+replayed because token renewals may already have taken effect upstream. API
+calls that omit `background` wait for completion and return 200 with per-account
+results. Synchronous Outlook check and renew responses also include `jobId`.
+Synchronous requests return 409 if another task already owns that pool.
+
+<a name="outlook-retry"></a>
+
+### POST /api/batch-jobs/:id/retry-unknown — Retry Outlook Unknowns
+
+Admin only. No request body is required.
+
+1. Start `POST /api/outlook/check` or `POST /api/outlook/renew`. Get the original
+   batch ID from `job.id` in the 202 response (`background: true`) or `jobId` in
+   the synchronous 200 response.
+2. Poll `GET /api/batch-jobs/:id` until the batch reaches a terminal state.
+   `job.retryableUnknown` is the number of recorded unknown accounts available
+   to retry and is zero while the job is running. A proxy failure, timeout,
+   throttling, or upstream service error can leave the account's result `unknown`.
+3. If the count is positive, call `POST /api/batch-jobs/:id/retry-unknown` with
+   that batch ID. The response is `{ "job": ... }` with the retry job, whose
+   `retryOf` contains the parent ID. Poll using the returned `job.id` and, if
+   unknowns remain, use that same returned ID to start the next round.
+
+The request targets only that batch's recorded unknowns. When a renewal has
+already saved a new refresh token, the retry verifies mailbox access. Passed
+mailbox rechecks count toward `summary.revalidated`; accounts removed from the
+pool count toward `summary.skipped`. Interrupted jobs can retry only the
+unknowns saved before interruption. Jobs from before this feature have no
+retry list.
+
+| Status | Meaning |
+|--------|---------|
+| `202` | Retry job is running |
+| `200` | This parent already has a terminal retry job |
+| `404` | ID does not identify an Outlook batch |
+| `409` | Parent is still running, nothing is available to retry, or another job owns the Outlook pool |
+
+Repeated calls for the same parent return the same retry job. In the admin
+console, use **↻ Retry unknown** immediately after the batch result counts.
+
+<a name="outlook-retry-zh"></a>
+
+#### Outlook 批次补跑（中文）
+
+以下均为管理员接口。管理台在批次结果计数后提供 **↻ 补跑未知** 链接。
+
+1. 调用 `POST /api/outlook/check` 检测或 `POST /api/outlook/renew` 续期。传入
+   `background: true` 时从 202 响应的 `job.id` 取批次 ID，同步请求从 200 响应的
+   `jobId` 取批次 ID。两个接口都可用 `emails` 选择账号，省略时处理整个池。
+2. 用 `GET /api/batch-jobs/:id` 查询 `{ "job": ... }`，等状态变为 `completed`、
+   `failed` 或 `interrupted`。`retryableUnknown` 是已记录、可补跑的未知账号数，
+   任务运行时为 0。代理异常、超时、限流或上游服务异常都可能导致结果为 `unknown`。
+3. 数量大于 0 时，调用 `POST /api/batch-jobs/:id/retry-unknown`，无需请求体。
+   响应为 `{ "job": ... }`，其中 `retryOf` 是上一轮 ID。用返回的 `job.id` 查进度，
+   如仍有未知，再用该 ID 发起下一轮。对同一父批次重复提交始终返回同一个补跑任务。
+
+补跑只处理该批已记录的未知账号。续期时已经保存新刷新令牌的账号只复验邮箱，
+通过计入 `summary.revalidated`。已从池中移除的账号计入 `summary.skipped`。
+中断批次只能补跑中断前已保存的未知账号。功能上线前的历史批次没有补跑名单。
+
+| 状态码 | 含义 |
+|--------|------|
+| `202` | 补跑任务正在运行 |
+| `200` | 此父批次已有结束的补跑任务 |
+| `404` | 指定 ID 不是可查询的 Outlook 批次 |
+| `409` | 父批次仍在运行、没有可补跑名单，或 Outlook 池正在运行别的任务 |
 
 ## YYDS Mail Pool (Admin)
 

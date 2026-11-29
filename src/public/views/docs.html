@@ -53,6 +53,7 @@
             <a href="#doc-ol-delete" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-delete">DEL</span><span data-i18n="docs.nav_ol_delete">删除账号</span></a>
             <a href="#doc-ol-check" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-post">POST</span><span data-i18n="docs.nav_ol_check">检测令牌</span></a>
             <a href="#doc-ol-renew" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-post">POST</span><span data-i18n="docs.nav_ol_renew">续期令牌</span></a>
+            <a href="#doc-ol-batch-status" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-get">GET</span><span data-i18n="docs.ol_batch_status">查询批次</span></a>
             <a href="#doc-ol-retry-unknown" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-post">POST</span><span data-i18n="batch.retry_unknown">补跑未知</span></a>
           </div>
           <div class="docs-nav-group">
@@ -794,14 +795,16 @@
                 </table></div>
                 <div class="docs-label" data-i18n="docs.response_200">响应 200</div>
                 <pre class="docs-code">{
-  <span class="ck">"checked"</span>: <span class="cv">10</span>,
-  <span class="ck">"valid"</span>: <span class="cv">8</span>,
-  <span class="ck">"invalid"</span>: <span class="cv">2</span>,
+  <span class="ck">"jobId"</span>: <span class="cs">"batch-id"</span>,
+  <span class="ck">"checked"</span>: <span class="cv">1</span>,
+  <span class="ck">"valid"</span>: <span class="cv">0</span>,
+  <span class="ck">"invalid"</span>: <span class="cv">0</span>,
+  <span class="ck">"unknown"</span>: <span class="cv">1</span>,
   <span class="ck">"results"</span>: [
-    { <span class="ck">"email"</span>: <span class="cs">"user@outlook.com"</span>, <span class="ck">"valid"</span>: <span class="cv">true</span> }
+    { <span class="ck">"email"</span>: <span class="cs">"user@outlook.com"</span>, <span class="ck">"valid"</span>: <span class="cv">false</span>, <span class="ck">"status"</span>: <span class="cs">"unknown"</span> }
   ]
 }</pre>
-                <div class="docs-note" data-i18n="docs.ol_check_note">检测原理：使用已保存的授权凭据向 Microsoft 验证，成功即有效。会同步更新数据库中的 token_status 字段。</div>
+                <div class="docs-note" data-i18n-html="docs.ol_check_note"></div>
                 <div class="docs-note" data-i18n-html="docs.ol_batch_id_note"></div>
               </div>
             </div>
@@ -822,15 +825,27 @@
                 </table></div>
                 <div class="docs-label" data-i18n="docs.response_200">响应 200</div>
                 <pre class="docs-code">{
-  <span class="ck">"total"</span>: <span class="cv">10</span>,
-  <span class="ck">"renewed"</span>: <span class="cv">9</span>,
-  <span class="ck">"failed"</span>: <span class="cv">1</span>,
+  <span class="ck">"jobId"</span>: <span class="cs">"batch-id"</span>,
+  <span class="ck">"total"</span>: <span class="cv">1</span>,
+  <span class="ck">"renewed"</span>: <span class="cv">1</span>,
+  <span class="ck">"failed"</span>: <span class="cv">0</span>,
   <span class="ck">"results"</span>: [
-    { <span class="ck">"email"</span>: <span class="cs">"user@outlook.com"</span>, <span class="ck">"renewed"</span>: <span class="cv">true</span> }
+    { <span class="ck">"email"</span>: <span class="cs">"user@outlook.com"</span>, <span class="ck">"renewed"</span>: <span class="cv">true</span>, <span class="ck">"status"</span>: <span class="cs">"unknown"</span> }
   ]
 }</pre>
-                <div class="docs-note" data-i18n="docs.ol_renew_note">续期会刷新已保存的授权凭据。Microsoft 授权有有效期，建议定期续期。续期成功后 token_status 自动更新为 valid。</div>
+                <div class="docs-note" data-i18n-html="docs.ol_renew_note"></div>
                 <div class="docs-note" data-i18n-html="docs.ol_batch_id_note"></div>
+              </div>
+            </div>
+
+            <div class="docs-endpoint" id="doc-ol-batch-status">
+              <div class="docs-endpoint-header" data-on-click="toggleParentOpen" data-args='[{"$":"el"}]'>
+                <span class="method-tag m-get">GET</span>
+                <span class="path">/api/batch-jobs/:id</span>
+                <span class="desc" data-i18n="docs.ol_batch_status">查询批次</span>
+              </div>
+              <div class="docs-endpoint-body">
+                <div class="docs-note" data-i18n-html="docs.ol_batch_status_note"></div>
               </div>
             </div>
 
