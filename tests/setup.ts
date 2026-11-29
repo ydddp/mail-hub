@@ -29,6 +29,7 @@ beforeAll(async () => {
 beforeEach(() => {
   const db = getDb();
   for (const table of [
+    'batch_job_unknowns',
     'batch_jobs',
     'creation_recoveries',
     'imap_ambiguous_leases',

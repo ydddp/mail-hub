@@ -28,7 +28,7 @@ import { reapOrphanedAddresses } from './providers/icloud.js';
 import { createLogger } from './logger.js';
 import { settingsRoutes } from './routes/settings.js';
 import { batchJobRoutes } from './routes/batch-jobs.js';
-import { runningBatchJob, runSynchronousBatch } from './batch-jobs.js';
+import { runningBatchJob, runSynchronousBatch, SCHEDULED_OUTLOOK_SCOPE } from './batch-jobs.js';
 import { todayDateString } from './utils.js';
 import { APP_VERSION } from './version.js';
 import { httpStatus, jsonStatus } from './errors.js';
@@ -910,7 +910,7 @@ export async function cleanupExpired(): Promise<void> {
         .map(row => credentialContext(row, 'scheduled-invalid-purge'));
       let invalidCount = 0;
       let unknownCount = 0;
-      await runSynchronousBatch('outlook-check', ['scheduled-daily-check'], toCheck, concurrency, async (row) => {
+      await runSynchronousBatch('outlook-check', [SCHEDULED_OUTLOOK_SCOPE], toCheck, concurrency, async (row) => {
         const { email } = row;
         const context = credentialContext(row, 'scheduled-daily-check');
         try {

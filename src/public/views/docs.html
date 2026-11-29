@@ -53,6 +53,7 @@
             <a href="#doc-ol-delete" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-delete">DEL</span><span data-i18n="docs.nav_ol_delete">删除账号</span></a>
             <a href="#doc-ol-check" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-post">POST</span><span data-i18n="docs.nav_ol_check">检测令牌</span></a>
             <a href="#doc-ol-renew" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-post">POST</span><span data-i18n="docs.nav_ol_renew">续期令牌</span></a>
+            <a href="#doc-ol-retry-unknown" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-post">POST</span><span data-i18n="batch.retry_unknown">补跑未知</span></a>
           </div>
           <div class="docs-nav-group">
             <div class="docs-nav-group-title" data-i18n="docs.yyds_pool">YYDS Mail 池</div>
@@ -801,6 +802,7 @@
   ]
 }</pre>
                 <div class="docs-note" data-i18n="docs.ol_check_note">检测原理：使用已保存的授权凭据向 Microsoft 验证，成功即有效。会同步更新数据库中的 token_status 字段。</div>
+                <div class="docs-note" data-i18n-html="docs.ol_batch_id_note"></div>
               </div>
             </div>
 
@@ -828,6 +830,18 @@
   ]
 }</pre>
                 <div class="docs-note" data-i18n="docs.ol_renew_note">续期会刷新已保存的授权凭据。Microsoft 授权有有效期，建议定期续期。续期成功后 token_status 自动更新为 valid。</div>
+                <div class="docs-note" data-i18n-html="docs.ol_batch_id_note"></div>
+              </div>
+            </div>
+
+            <div class="docs-endpoint" id="doc-ol-retry-unknown">
+              <div class="docs-endpoint-header" data-on-click="toggleParentOpen" data-args='[{"$":"el"}]'>
+                <span class="method-tag m-post">POST</span>
+                <span class="path">/api/batch-jobs/:id/retry-unknown</span>
+                <span class="desc" data-i18n="batch.retry_unknown">补跑未知</span>
+              </div>
+              <div class="docs-endpoint-body">
+                <div class="docs-note" data-i18n-html="docs.ol_retry_unknown_note"></div>
               </div>
             </div>
 

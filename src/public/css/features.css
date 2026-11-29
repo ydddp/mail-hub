@@ -209,6 +209,8 @@
 
 /* ─── Batch progress (Outlook, YYDS) ─── */
 .mh-x-batch-text{overflow-wrap:anywhere}
+.mh-x-batch-retry{margin-inline-start:.4em;text-decoration:underline;text-underline-offset:.18em;white-space:nowrap}
+.mh-x-batch-retry[aria-disabled="true"]{opacity:.55;cursor:default}
 .mh-x-batch progress{width:100%;height:8px;margin-top:8px}
 
 /* ─── iCloud: SRP dialogs and the add-form help ─── */

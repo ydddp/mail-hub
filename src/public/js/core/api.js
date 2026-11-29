@@ -46,10 +46,11 @@ async function apiAllInboxes(path) {
 const poolJobs = new Map();
 const poolJobPollers = new Map();
 
-function lockPoolButtons(pool, busy) {
-  document.querySelectorAll(`[data-batch-pool="${pool}"]`).forEach(btn => {
-    btn.dataset.batchBusy = busy ? '1' : '0';
-    btn.disabled = busy || btn.hasAttribute('data-loading');
+function lockPoolActions(pool, busy) {
+  document.querySelectorAll(`[data-batch-pool="${pool}"]`).forEach(control => {
+    control.dataset.batchBusy = busy ? '1' : '0';
+    if (control instanceof HTMLButtonElement) control.disabled = busy || control.hasAttribute('data-loading');
+    else control.setAttribute('aria-disabled', String(busy));
   });
 }
 
@@ -60,7 +61,9 @@ function renderPoolJob(job, retrying = false) {
   const action = job.kind === 'outlook-renew' ? t('outlook.batch_renew')
     : job.pool === 'outlook' ? t('outlook.batch_check') : t('yyds.batch_check');
   const summary = job.summary;
-  const counts = t(job.kind === 'outlook-renew' ? 'batch.renew_counts' : 'batch.counts', summary);
+  const countsKey = job.kind === 'outlook-renew' ? (job.retryOf ? 'batch.renew_retry_counts' : 'batch.renew_counts') : 'batch.counts';
+  const skipped = summary.skipped ? t('batch.skipped', summary) + ' / ' : '';
+  const counts = skipped + t(countsKey, summary);
   document.getElementById(`${job.pool}-batch-progress`).hidden = false;
   document.getElementById(`${job.pool}-batch-text`).textContent = t('batch.progress', {
     action, state: t(`batch.${job.status}`), done: job.completed, total: job.total,
@@ -69,7 +72,10 @@ function renderPoolJob(job, retrying = false) {
   bar.max = Math.max(1, job.total);
   bar.value = job.total ? job.completed : job.status === 'completed' ? 1 : 0;
   bar.setAttribute('aria-label', action);
-  lockPoolButtons(job.pool, job.status === 'running');
+  if (job.pool === 'outlook') {
+    document.getElementById('outlook-batch-retry').hidden = !(job.retryableUnknown > 0 && job.status !== 'running');
+  }
+  lockPoolActions(job.pool, job.status === 'running');
   return true;
 }
 
@@ -109,11 +115,12 @@ function watchPoolJob(job) {
 async function restorePoolJob(pool) {
   if (!_isAdmin) return;
   try {
-    const data = await api(`/batch-jobs?pool=${pool}`, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
+    const manual = pool === 'outlook' ? '&manual=true' : '';
+    const data = await api(`/batch-jobs?pool=${pool}${manual}`, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
     if (!_isAdmin) return;
     if (!data.jobs.length && !poolJobs.has(pool)) {
       document.getElementById(`${pool}-batch-progress`).hidden = true;
-      lockPoolButtons(pool, false);
+      lockPoolActions(pool, false);
     }
     data.jobs.forEach(watchPoolJob);
   } catch (e) {
@@ -135,19 +142,32 @@ async function restorePoolJob(pool) {
   }
 }
 
-async function beginPoolJob(path, body) {
-  const pool = path.startsWith('/outlook/') ? 'outlook' : 'yyds';
+async function submitPoolJob(pool, path, body) {
   if (poolJobs.get(pool)?.status === 'running') return toast(t('batch.busy'), 'error');
-  lockPoolButtons(pool, true);
+  lockPoolActions(pool, true);
   try {
-    const data = await api(path, { method: 'POST', body: JSON.stringify({ ...body, background: true }), signal: AbortSignal.timeout(10000) });
+    const data = await api(path, { method: 'POST', body, signal: AbortSignal.timeout(10000) });
     watchPoolJob(data.job);
     toast(t('batch.started'));
   } catch (e) {
     toast(t('batch.start_uncertain') + ': ' + e.message, 'error');
     await restorePoolJob(pool);
   } finally {
-    lockPoolButtons(pool, poolJobs.get(pool)?.status === 'running');
+    lockPoolActions(pool, poolJobs.get(pool)?.status === 'running');
+  }
+}
+
+function beginPoolJob(path, body) {
+  const pool = path.startsWith('/outlook/') ? 'outlook' : 'yyds';
+  return submitPoolJob(pool, path, JSON.stringify({ ...body, background: true }));
+}
+
+function retryOutlookUnknown(event) {
+  event.preventDefault();
+  if (document.getElementById('outlook-batch-retry').dataset.batchBusy === '1') return;
+  const job = poolJobs.get('outlook');
+  if (job?.retryableUnknown > 0 && job.status !== 'running') {
+    return submitPoolJob('outlook', `/batch-jobs/${encodeURIComponent(job.id)}/retry-unknown`);
   }
 }
 
@@ -157,7 +177,7 @@ function stopPoolJobPolling() {
   poolJobs.clear();
   for (const pool of ['outlook', 'yyds']) {
     document.getElementById(`${pool}-batch-progress`).hidden = true;
-    lockPoolButtons(pool, false);
+    lockPoolActions(pool, false);
   }
 }
-export { api, apiAllInboxes, beginPoolJob, restorePoolJob, stopPoolJobPolling };
+export { api, apiAllInboxes, beginPoolJob, restorePoolJob, retryOutlookUnknown, stopPoolJobPolling };
