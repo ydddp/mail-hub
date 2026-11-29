@@ -7,7 +7,7 @@ import { _changePageSize, _goPage } from './components/pagination.js';
 import { _rowMenu, closeRowMenu, runMenuItem, toggleRowMenu } from './components/row-menu.js';
 import { scopeSwitch } from './components/scope-tabs.js';
 import { actions, initActions, on } from './core/actions.js';
-import { api } from './core/api.js';
+import { api, retryOutlookUnknown } from './core/api.js';
 import { answerConfirm, hideDialog, showDialog } from './core/dialog.js';
 import { applyTheme, t, toggleLang, toggleTheme } from './core/i18n.js';
 import { initLoadingBlocks } from './core/loading-blocks.js';
@@ -38,7 +38,7 @@ window.loadBlocksDebounced = debounce(loadBlocks, 200);
 // missing here fails tests/admin-spa-actions.test.ts.
 actions({
   _changePageSize, _goPage, addBlock, addBlockRule, addIcloudAccount, addImapAccount, addSvcRule,
-  answerConfirm, applyIcloudHostPreset, applyTplPreset, batchCheckOutlook, batchCheckYyds,
+  answerConfirm, applyIcloudHostPreset, applyTplPreset, batchCheckOutlook, batchCheckYyds, retryOutlookUnknown,
   batchCloseInbox, batchDeleteOutlook, batchDeleteYyds, batchRenewOutlook, batchReportInbox,
   checkForUpdates, checkSingleOl, checkSingleYd, clickById, closeInbox, closeServiceDetail,
   copyGmailAliases, copyKeySecret, copyLlmsUrl, copyOutlookOauthPassword, copyText, createInbox,

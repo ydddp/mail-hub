@@ -834,7 +834,7 @@ describe('Outlook token renewal capability validation', () => {
       headers: jsonHeaders(),
       body: JSON.stringify({ emails: [email] }),
     });
-    const body = await response.json() as { results: Array<{ status: string }> };
+    const body = await response.json() as { jobId: string; results: Array<{ status: string }> };
 
     expect(body.results[0].status).toBe(expectedResult);
     expect(getDb().prepare(
@@ -843,5 +843,24 @@ describe('Outlook token renewal capability validation', () => {
       refresh_token: `rotated-${failure}`,
       token_status: expectedStoredStatus,
     });
+    if (expectedResult === 'unknown') {
+      const retry = async (id: string) => {
+        const response = await app.request(`/api/batch-jobs/${id}/retry-unknown`, { method: 'POST', headers: authHeaders() });
+        expect(response.status).toBe(202);
+        return (await response.json()).job.id;
+      };
+      const readJob = async (id: string) => {
+        const response = await app.request(`/api/batch-jobs/${id}`, { headers: authHeaders() });
+        return (await response.json()).job;
+      };
+      const firstRetry = await retry(body.jobId);
+      await vi.waitFor(async () => expect(await readJob(firstRetry)).toMatchObject({ status: 'completed', retryableUnknown: 1 }));
+      imapState.connectFailure = '';
+      const secondRetry = await retry(firstRetry);
+      await vi.waitFor(async () => expect(await readJob(secondRetry)).toMatchObject({
+        status: 'completed', retryableUnknown: 0, summary: { renewed: 0, failed: 0, revalidated: 1 },
+      }));
+      expect(imapState.tokenCalls).toBe(1);
+    }
   });
 });

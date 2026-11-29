@@ -17,7 +17,7 @@ import { withReadBudget, currentReadBudget } from '../read-budget.js';
 import { createLogger } from '../logger.js';
 import { config } from '../config.js';
 import { errorMessage, httpStatus, retryAfterHeader } from '../errors.js';
-import { startBatchJob, runSynchronousBatch } from '../batch-jobs.js';
+import { getBatchJob, getBatchRetry, getBatchUnknowns, startBatchJob, runSynchronousBatch, type OutlookRetryTarget } from '../batch-jobs.js';
 import { MESSAGE_RECIPIENTS, type Message } from '../providers/base.js';
 import { foldAsciiCase } from '../mail-address.js';
 
@@ -896,60 +896,66 @@ outlookRoutes.delete('/outlook/accounts', async (c) => {
   return c.json({ deleted, requested: emails.length });
 });
 
-outlookRoutes.post('/outlook/check', async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  const db = getDb();
-  const concurrency = Math.max(1, parseInt(getSetting('batch_concurrency', '5'), 10) || 5);
+function outlookBatchConcurrency() {
+  return Math.max(1, parseInt(getSetting('batch_concurrency', '5'), 10) || 5);
+}
 
+function selectOutlookBatchAccounts(emails?: string[]) {
   let sql = `SELECT ${CREDENTIAL_COLUMNS} FROM outlook_accounts`;
-  if (body.emails?.length) {
-    const placeholders = body.emails.map(() => '?').join(',');
+  if (emails?.length) {
+    const placeholders = emails.map(() => '?').join(',');
     sql += ` WHERE email IN (${placeholders})`;
   }
-
-  const rows = allRows<OutlookCredentialRow>(db, sql, ...(body.emails ?? []));
-
+  const rows = allRows<OutlookCredentialRow>(getDb(), sql, ...(emails ?? []));
   const noToken: typeof rows = [];
   const withToken: typeof rows = [];
   for (const row of rows) {
     (row.client_id && row.refresh_token ? withToken : noToken).push(row);
   }
+  return [...noToken, ...withToken];
+}
 
-  const processAccount = async (row: (typeof rows)[number]) => {
-    const context = credentialContext(row, 'manual-check');
-    const stale = { email: row.email, valid: false, status: 'unknown' };
-    if (!credentialsCurrent(context)) return stale;
-    if (!row.client_id || !row.refresh_token) {
-      if (!updateCredentialAccount(context, "token_status = 'no_token', last_checked_at = datetime('now')")) return stale;
-      return { email: row.email, valid: false, status: 'no_token' };
-    }
-    let checked;
-    try { checked = await checkToken(context); }
-    catch (error) {
-      if (error instanceof OutlookCredentialStorageError) return stale;
-      throw error;
-    }
-    const { status, apiType } = checked;
-    if (status === 'unknown') {
-      if (!updateCredentialAccount(context, "last_checked_at = datetime('now')")) return stale;
-      return { email: row.email, valid: false, status };
-    }
-    const updates = [`token_status = ?`];
-    const params: unknown[] = [status];
-    if (apiType) { updates.push(`api_type = ?`); params.push(apiType); }
-    updates.push(`last_checked_at = datetime('now')`);
-    if (!updateCredentialAccount(context, updates.join(', '), params)) return stale;
-    return { email: row.email, valid: status === 'valid', status, apiType };
-  };
-  const orderedRows = [...noToken, ...withToken];
+async function checkOutlookBatchAccount(row: OutlookCredentialRow) {
+  const context = credentialContext(row, 'manual-check');
+  const stale = { email: row.email, valid: false, status: 'unknown' };
+  if (!credentialsCurrent(context)) return stale;
+  if (!row.client_id || !row.refresh_token) {
+    if (!updateCredentialAccount(context, "token_status = 'no_token', last_checked_at = datetime('now')")) return stale;
+    return { email: row.email, valid: false, status: 'no_token' };
+  }
+  let checked;
+  try { checked = await checkToken(context); }
+  catch (error) {
+    if (error instanceof OutlookCredentialStorageError) return stale;
+    throw error;
+  }
+  const { status, apiType } = checked;
+  if (status === 'unknown') {
+    if (!updateCredentialAccount(context, "last_checked_at = datetime('now')")) return stale;
+    return { email: row.email, valid: false, status };
+  }
+  const updates = [`token_status = ?`];
+  const params: unknown[] = [status];
+  if (apiType) { updates.push(`api_type = ?`); params.push(apiType); }
+  updates.push(`last_checked_at = datetime('now')`);
+  if (!updateCredentialAccount(context, updates.join(', '), params)) return stale;
+  return { email: row.email, valid: status === 'valid', status, apiType };
+}
+
+outlookRoutes.post('/outlook/check', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const rows = selectOutlookBatchAccounts(body.emails);
+  const concurrency = outlookBatchConcurrency();
   const scope = body.emails?.length ? body.emails : ['*'];
+  const target = (row: OutlookCredentialRow): OutlookRetryTarget => ({ email: row.email, action: 'check' });
   if (body.background === true) {
     c.header('Cache-Control', 'no-store');
-    return c.json({ job: startBatchJob('outlook-check', scope, orderedRows, concurrency, processAccount) }, 202);
+    return c.json({ job: startBatchJob('outlook-check', scope, rows, concurrency, checkOutlookBatchAccount, { target }) }, 202);
   }
-  const results = await runSynchronousBatch('outlook-check', scope, orderedRows, concurrency, processAccount);
+  const { jobId, results } = await runSynchronousBatch('outlook-check', scope, rows, concurrency, checkOutlookBatchAccount, { target });
 
   return c.json({
+    jobId,
     checked: results.length,
     valid: results.filter((r) => r.status === 'valid').length,
     invalid: results.filter((r) => r.status === 'invalid' || r.status === 'no_token').length,
@@ -958,76 +964,87 @@ outlookRoutes.post('/outlook/check', async (c) => {
   });
 });
 
-outlookRoutes.post('/outlook/renew', async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  const db = getDb();
-  const concurrency = Math.max(1, parseInt(getSetting('batch_concurrency', '5'), 10) || 5);
-
-  let sql = `SELECT ${CREDENTIAL_COLUMNS} FROM outlook_accounts`;
-  if (body.emails?.length) {
-    const placeholders = body.emails.map(() => '?').join(',');
-    sql += ` WHERE email IN (${placeholders})`;
-  }
-
-  const rows = allRows<OutlookCredentialRow>(db, sql, ...(body.emails ?? []));
-
-  const noToken: typeof rows = [];
-  const withToken: typeof rows = [];
-  for (const row of rows) {
-    (row.client_id && row.refresh_token ? withToken : noToken).push(row);
-  }
-
-  const processAccount = async (row: (typeof rows)[number]) => {
-    const context = credentialContext(row, 'manual-renew');
-    const stale = { email: row.email, renewed: false, status: 'unknown' };
-    if (!credentialsCurrent(context)) return stale;
-    if (!row.client_id || !row.refresh_token) return { email: row.email, renewed: false, status: 'no_token' };
-    try {
-      const result = await renewToken(context);
-      const capability = await checkToken(context, result.accessToken);
-      if (capability.status === 'valid') {
-        if (!updateCredentialAccount(context, "token_status = 'valid', api_type = ?, last_checked_at = datetime('now')", [capability.apiType])) return stale;
-        return {
-          email: row.email,
-          renewed: Boolean(result.newRefreshToken),
-          status: result.newRefreshToken ? 'renewed' : 'not_rotated',
-          apiType: capability.apiType,
-        };
-      }
-      if (capability.status === 'invalid') {
-        if (!updateCredentialAccount(context, "token_status = 'invalid', last_checked_at = datetime('now')")) return stale;
-      } else {
-        if (!updateCredentialAccount(context, "last_checked_at = datetime('now')")) return stale;
-      }
+async function renewOutlookBatchAccount(row: OutlookCredentialRow) {
+  const context = credentialContext(row, 'manual-renew');
+  const stale = { email: row.email, renewed: false, status: 'unknown' };
+  if (!credentialsCurrent(context)) return stale;
+  if (!row.client_id || !row.refresh_token) return { email: row.email, renewed: false, status: 'no_token' };
+  try {
+    const result = await renewToken(context);
+    // A successful rotation is committed before mailbox verification.
+    stale.renewed = Boolean(result.newRefreshToken);
+    const capability = await checkToken(context, result.accessToken);
+    if (capability.status === 'valid') {
+      if (!updateCredentialAccount(context, "token_status = 'valid', api_type = ?, last_checked_at = datetime('now')", [capability.apiType])) return stale;
       return {
         email: row.email,
-        renewed: Boolean(result.newRefreshToken),
-        status: capability.status,
+        renewed: stale.renewed,
+        status: result.newRefreshToken ? 'renewed' : 'not_rotated',
+        apiType: capability.apiType,
       };
-    } catch (e) {
-      if (e instanceof OAuthRejectedError) {
-        if (!updateCredentialAccount(context, "token_status = 'invalid'")) return stale;
-        return { email: row.email, renewed: false, status: 'invalid' };
-      }
-      // Network / throttling / 5xx — leave the stored status untouched.
-      return { email: row.email, renewed: false, status: 'unknown' };
     }
-  };
-  const orderedRows = [...noToken, ...withToken];
+    if (capability.status === 'invalid') {
+      if (!updateCredentialAccount(context, "token_status = 'invalid', last_checked_at = datetime('now')")) return stale;
+    } else {
+      if (!updateCredentialAccount(context, "last_checked_at = datetime('now')")) return stale;
+    }
+    return {
+      email: row.email,
+      renewed: stale.renewed,
+      status: capability.status,
+    };
+  } catch (e) {
+    if (e instanceof OAuthRejectedError) {
+      if (!updateCredentialAccount(context, "token_status = 'invalid'")) return stale;
+      return { email: row.email, renewed: false, status: 'invalid' };
+    }
+    // Network / throttling / 5xx — leave the stored status untouched.
+    return stale;
+  }
+}
+
+outlookRoutes.post('/outlook/renew', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const rows = selectOutlookBatchAccounts(body.emails);
+  const concurrency = outlookBatchConcurrency();
   const scope = body.emails?.length ? body.emails : ['*'];
+  const target = (row: OutlookCredentialRow): OutlookRetryTarget => ({ email: row.email, action: 'renew' });
   if (body.background === true) {
     c.header('Cache-Control', 'no-store');
-    return c.json({ job: startBatchJob('outlook-renew', scope, orderedRows, concurrency, processAccount) }, 202);
+    return c.json({ job: startBatchJob('outlook-renew', scope, rows, concurrency, renewOutlookBatchAccount, { target }) }, 202);
   }
-  const results = await runSynchronousBatch('outlook-renew', scope, orderedRows, concurrency, processAccount);
+  const { jobId, results } = await runSynchronousBatch('outlook-renew', scope, rows, concurrency, renewOutlookBatchAccount, { target });
 
   return c.json({
+    jobId,
     total: results.length,
     renewed: results.filter((r) => r.renewed).length,
     failed: results.filter((r) => !r.renewed).length,
     results,
   });
 });
+
+export function retryOutlookBatch(jobId: string) {
+  const db = getDb();
+  return db.transaction(() => {
+    const parent = getBatchJob(jobId);
+    if (!parent || (parent.kind !== 'outlook-check' && parent.kind !== 'outlook-renew')) return { status: 404 } as const;
+    const existing = getBatchRetry(jobId);
+    if (existing) return { job: existing };
+    if (!parent.retryableUnknown) return { status: 409 } as const;
+
+    const unknowns = getBatchUnknowns(jobId);
+    const rows = allRows<OutlookCredentialRow>(db, `SELECT ${CREDENTIAL_COLUMNS} FROM outlook_accounts
+      WHERE email IN (SELECT email FROM batch_job_unknowns WHERE job_id = ?)`, jobId);
+    const accounts = new Map(rows.map(row => [row.email, row]));
+    const job = startBatchJob(parent.kind, [`retry:${jobId}`], unknowns, outlookBatchConcurrency(), async target => {
+      const account = accounts.get(target.email);
+      if (!account) return { status: 'skipped' };
+      return target.action === 'renew' ? renewOutlookBatchAccount(account) : checkOutlookBatchAccount(account);
+    }, { retryOf: jobId, target: item => item });
+    return { job };
+  }).immediate();
+}
 
 outlookRoutes.get('/outlook/stats', (c) => {
   const db = getDb();

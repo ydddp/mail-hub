@@ -145,9 +145,10 @@ describe('background pool operations', () => {
 
   it('requires admin access for job state', async () => {
     getDb().prepare('INSERT INTO api_keys (key, name) VALUES (?, ?)').run(hashApiKey('user-key'), 'user');
-    for (const path of ['/api/batch-jobs?pool=outlook', '/api/batch-jobs/missing']) {
-      expect((await app.request(path, { headers: authHeaders('user-key') })).status).toBe(403);
-      expect((await app.request(path, { headers: authHeaders() })).status).toBe(path.includes('?') ? 200 : 404);
+    for (const path of ['/api/batch-jobs?pool=outlook', '/api/batch-jobs/missing', '/api/batch-jobs/missing/retry-unknown']) {
+      const method = path.endsWith('/retry-unknown') ? 'POST' : 'GET';
+      expect((await app.request(path, { method, headers: authHeaders('user-key') })).status).toBe(403);
+      expect((await app.request(path, { method, headers: authHeaders() })).status).toBe(path.includes('?') ? 200 : 404);
     }
   });
 
@@ -200,6 +201,7 @@ describe('background pool operations', () => {
     db.close();
     initDb();
     expect(await job('interrupted-job')).toMatchObject({ status: 'interrupted', total: 10, completed: 3, summary: { valid: 2, unknown: 1 } });
+    expect((await post('batch-jobs/interrupted-job/retry-unknown')).status).toBe(409);
     const response = await post('outlook/check');
     expect(response.status).toBe(202);
     const id = (await response.json()).job.id;
@@ -300,5 +302,68 @@ describe('background pool operations', () => {
       const second = await post('outlook/check', { background: true, emails: ['test2@outlook.com', 'test1@outlook.com', 'test1@outlook.com'] });
       expect((await second.json()).job.id).toBe((await first.json()).job.id);
     } finally { await upstream.finish(); }
+  });
+
+  it.each(['check', 'renew'])('retries only the previous Outlook %s batch’s unknown accounts across rounds and restarts', async operation => {
+    seed();
+    const seen: string[] = [];
+    let remainingFailures = 2;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (!String(url).includes('/token')) return new Response('{"value":[]}');
+      const token = new URLSearchParams(String(init?.body)).get('refresh_token')!;
+      seen.push(token);
+      if (token === 'secret-refresh-2' && remainingFailures-- > 0) return new Response('{}', { status: 503 });
+      return new Response(JSON.stringify({ access_token: 'secret-access', refresh_token: `rotated-${token}` }));
+    }));
+
+    const response = await post(`outlook/${operation}`, {});
+    const { jobId } = await response.json();
+    expect(await job(jobId)).toMatchObject({ completed: 2, retryableUnknown: 1 });
+    expect(JSON.stringify(await job(jobId))).not.toContain('test2@outlook.com');
+    getDb().close();
+    initDb();
+
+    const path = `batch-jobs/${jobId}/retry-unknown`;
+    const [retry, duplicate] = await Promise.all([post(path), post(path)]);
+    expect(retry.status).toBe(202);
+    const child = (await retry.json()).job;
+    expect((await duplicate.json()).job.id).toBe(child.id);
+    await vi.waitFor(async () => expect(await job(child.id)).toMatchObject({ total: 1, status: 'completed', retryableUnknown: 1, retryOf: jobId }));
+    expect((await (await post(path)).json()).job.id).toBe(child.id);
+
+    const last = (await (await post(`batch-jobs/${child.id}/retry-unknown`)).json()).job;
+    await vi.waitFor(async () => expect(await job(last.id)).toMatchObject({
+      total: 1, status: 'completed', retryableUnknown: 0, summary: { valid: 1, renewed: operation === 'renew' ? 1 : 0 },
+    }));
+    expect((await post(`batch-jobs/${last.id}/retry-unknown`)).status).toBe(409);
+    expect(seen).toEqual(['secret-refresh-1', 'secret-refresh-2', 'secret-refresh-2', 'secret-refresh-2']);
+  });
+
+  it('uses only durable unknowns after interruption and skips accounts that have since disappeared', async () => {
+    seed();
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 503 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await post('outlook/renew', { emails: ['test1@outlook.com'] });
+    const { jobId } = await response.json();
+    const db = getDb();
+    db.prepare("UPDATE batch_jobs SET status = 'interrupted', total = 2 WHERE id = ?").run(jobId);
+    db.prepare("DELETE FROM outlook_accounts WHERE email = 'test1@outlook.com'").run();
+    const retry = await post(`batch-jobs/${jobId}/retry-unknown`);
+    const child = (await retry.json()).job;
+    expect(retry.status).toBe(202);
+    await vi.waitFor(async () => expect(await job(child.id)).toMatchObject({ total: 1, status: 'completed', summary: { skipped: 1 }, retryableUnknown: 0 }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the last manual Outlook result available after the scheduled check', async () => {
+    seed();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 503 })));
+    const initial = await post('outlook/renew', { emails: ['test1@outlook.com'] });
+    const { jobId } = await initial.json();
+    await cleanupExpired();
+
+    const latest = async (query: string) => (await (await app.request(`/api/batch-jobs?pool=outlook${query}`, { headers: authHeaders() })).json()).jobs[0];
+    expect(await latest('')).toMatchObject({ kind: 'outlook-check' });
+    expect(await latest('&manual=true')).toMatchObject({ id: jobId, kind: 'outlook-renew', retryableUnknown: 1 });
   });
 });

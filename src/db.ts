@@ -134,6 +134,12 @@ CREATE TABLE IF NOT EXISTS batch_jobs (
   updated_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS batch_jobs_running_pool ON batch_jobs(pool) WHERE status = 'running';
+CREATE TABLE IF NOT EXISTS batch_job_unknowns (
+  job_id TEXT NOT NULL REFERENCES batch_jobs(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  action TEXT NOT NULL CHECK (action IN ('check', 'renew', 'verify')),
+  PRIMARY KEY (job_id, email)
+);
 
 -- Asset recovery rows are permanent; inbox retention must never cascade here.
 CREATE TABLE IF NOT EXISTS creation_recoveries (
@@ -469,6 +475,7 @@ export function initDb(): Database.Database {
     `ALTER TABLE icloud_addresses ADD COLUMN retire_op_id TEXT`,
     `ALTER TABLE icloud_addresses ADD COLUMN retire_started_at INTEGER`,
     `ALTER TABLE icloud_addresses ADD COLUMN retire_lease_until INTEGER`,
+    `ALTER TABLE batch_jobs ADD COLUMN retry_of TEXT`,
   ];
   for (const sql of migrations) {
     try { db.exec(sql); } catch (e) {
@@ -476,6 +483,7 @@ export function initDb(): Database.Database {
       if (!message.includes('duplicate column')) log.warn('migration failed', { error: e });
     }
   }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS batch_jobs_retry_of ON batch_jobs(retry_of) WHERE retry_of IS NOT NULL');
 
   guardImapAddresses(db);
 

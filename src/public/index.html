@@ -468,7 +468,10 @@ try {
 
       <div class="panel">
         <div id="outlook-batch-progress" class="mh-x-batch" hidden role="status" aria-live="polite">
-          <div id="outlook-batch-text" class="mh-x-batch-text"></div>
+          <div class="mh-x-batch-text">
+            <span id="outlook-batch-text"></span>
+            <a id="outlook-batch-retry" class="mh-x-batch-retry" href="#outlook-batch-progress" data-batch-pool="outlook" data-on-click="retryOutlookUnknown" data-args='[{"$":"event"}]' hidden><span aria-hidden="true">↻</span> <span data-i18n="batch.retry_unknown">补跑未知</span></a>
+          </div>
           <progress id="outlook-batch-bar" max="1" value="0"></progress>
         </div>
         <div class="table-wrap"><table>

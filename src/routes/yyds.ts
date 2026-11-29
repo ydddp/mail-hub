@@ -101,7 +101,7 @@ yydsRoutes.post('/yyds/check', async (c) => {
     c.header('Cache-Control', 'no-store');
     return c.json({ job: startBatchJob('yyds-check', scope, rows, concurrency, processKey) }, 202);
   }
-  const results = await runSynchronousBatch('yyds-check', scope, rows, concurrency, processKey);
+  const { results } = await runSynchronousBatch('yyds-check', scope, rows, concurrency, processKey);
 
   const validCount = results.filter((r) => r.valid === true).length;
   const invalidCount = results.filter((r) => r.valid === false).length;
