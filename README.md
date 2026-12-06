@@ -48,7 +48,7 @@ docker run -d \
 
 ### Node.js（开发）
 
-需要 Node.js 22+（推荐 24 LTS）：
+需要 Node.js 22+（推荐 24 或 26 LTS）：
 
 ```bash
 git clone https://github.com/ydddp/mail-hub.git
