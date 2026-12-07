@@ -66,7 +66,7 @@ export function readOutlookHistory(...args: Parameters<typeof readHistory>): Pro
 }
 
 async function readHistory(
-  email: string, adminKey: string, pageToken: string | undefined, limit: number,
+  email: string, adminKey: string, pageToken: string | undefined, _limit: number,
   initialize: (control: HistoryReadControl) => Promise<OutlookHistoryState>,
   load: (state: OutlookHistoryState, folder: HistoryFolder, control: HistoryReadControl) => Promise<void>,
   validate: (state: OutlookHistoryState) => void,

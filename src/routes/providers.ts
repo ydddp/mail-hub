@@ -2,7 +2,7 @@ import { utcFields } from '../time.js';
 import { Hono } from 'hono';
 import { registry } from '../providers/registry.js';
 import { rateLimiter } from '../rate-limiter.js';
-import { getDb, getRow } from '../db.js';
+import { buildSetClause, getDb, getRow } from '../db.js';
 import { requireAdmin, type AdminEnv } from './admin.js';
 import { createLogger } from '../logger.js';
 import { errorMessage } from '../errors.js';
@@ -81,20 +81,14 @@ providerRoutes.patch('/providers/:name', requireAdmin, async (c) => {
     return c.json({ error: 'priority was removed; use PUT /api/dispatch/rules/* to set dispatch order' }, 400);
   }
 
-  const clauses: string[] = [];
-  const params: unknown[] = [];
-  if (body.enabled !== undefined) {
-    clauses.push('enabled = ?');
-    params.push(body.enabled ? 1 : 0);
-  }
-  if (body.autoDispatch !== undefined) {
-    clauses.push('auto_dispatch = ?');
-    params.push(body.autoDispatch ? 1 : 0);
-  }
-  if (!clauses.length) return c.json({ error: 'No valid fields to update' }, 400);
-  const setClause = `${clauses.join(', ')}, updated_at = datetime('now')`;
-  params.push(name);
-  db.prepare(`UPDATE provider_config SET ${setClause} WHERE provider = ?`).run(...params);
+  const fields: Record<string, unknown> = { ...body };
+  if (body.autoDispatch !== undefined) fields.auto_dispatch = body.autoDispatch;
+  const clause = buildSetClause(fields, {
+    enabled: (v) => (v ? 1 : 0),
+    auto_dispatch: (v) => (v ? 1 : 0),
+  });
+  if (!clause) return c.json({ error: 'No valid fields to update' }, 400);
+  db.prepare(`UPDATE provider_config SET ${clause.setClause}, updated_at = datetime('now') WHERE provider = ?`).run(...clause.params, name);
 
   return c.json({ ok: true, ...registry.getConfig(name) });
 });

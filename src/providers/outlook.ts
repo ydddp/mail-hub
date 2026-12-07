@@ -137,7 +137,14 @@ const MAX_LOCAL_PART = 64;
  * caller-supplied tag can never produce an unroutable address.
  */
 function sanitizeTag(raw: string): string {
-  return raw.toLowerCase().replace(/[^a-z0-9._-]/g, '').replace(/^[.\-_]+/, '').slice(0, 24);
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .replace(/\.{2,}/g, '.')
+    .replace(/^[.\-_]+/, '')
+    .replace(/\.+$/, '')
+    .slice(0, 24)
+    .replace(/\.+$/, '');
 }
 
 /**
@@ -147,13 +154,14 @@ function sanitizeTag(raw: string): string {
  * malformed one.
  */
 export function buildAliasAddress(accountEmail: string, tag: string): string | null {
-  const at = accountEmail.lastIndexOf('@');
+  const stripped = stripPlusTag(accountEmail);
+  const at = stripped.lastIndexOf('@');
   if (at <= 0) return null;
-  const base = accountEmail.slice(0, at);
-  const domain = accountEmail.slice(at);
+  const base = stripped.slice(0, at);
+  const domain = stripped.slice(at);
   const budget = MAX_LOCAL_PART - base.length - 1;
   if (budget < 1) return null;
-  const clean = sanitizeTag(tag).slice(0, budget);
+  const clean = sanitizeTag(tag).slice(0, budget).replace(/\.+$/, '');
   if (!clean) return null;
   return `${base}+${clean}${domain}`;
 }

@@ -546,6 +546,17 @@ describe('template provider account password', () => {
 });
 
 describe('template provider domain failure caching', () => {
+  it.each(['first.example.test', 'second.example.test'])('uses the current test fixture for built-in domain %s', async (domain) => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ 'hydra:member': [{ domain, isActive: true }] })));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await expect(registry.get('mailtm')!.getDomains()).resolves.toEqual([domain]);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each(['tempmail-lol', 'tempmail-ing', 'custom-from-create'])('never creates an inbox to read %s domains', async (name) => {
     const cfg = structuredClone(BUILTIN_TEMPLATES.find(entry => entry.config.name === (name === 'custom-from-create' ? 'tempmail-lol' : name))!.config);
     cfg.name = name;

@@ -1,7 +1,7 @@
 import { parseTimestamp, utcFields } from '../time.js';
 import { Hono } from 'hono';
 import { createHash, randomBytes, randomUUID } from 'crypto';
-import { allRows, getDb, getRow, getSetting, logActivity, setSetting } from '../db.js';
+import { allRows, getDb, getRow, getSetting, logActivity, OUTLOOK_INBOX_ACCOUNT_SQL, setSetting } from '../db.js';
 import { checkToken, fetchAccountMailboxPage, fetchAccountMessage, OAuthRejectedError, probeIssuedAccessToken, renewToken } from '../providers/outlook.js';
 import { OutlookHistoryTokenError } from '../outlook-history.js';
 import {
@@ -12,7 +12,7 @@ import {
 import { parseInboxStartTimestamp, parseInboxTimestamp } from '../inbox-lifecycle.js';
 import { requireAdmin, type AdminEnv } from './admin.js';
 import { importDelimited } from '../import-utils.js';
-import { fetchWithTimeout } from '../utils.js';
+import { fetchWithTimeout, isNonBlankStringArray, parseClampedInt } from '../utils.js';
 import { withReadBudget, currentReadBudget } from '../read-budget.js';
 import { createLogger } from '../logger.js';
 import { config } from '../config.js';
@@ -97,6 +97,15 @@ function normalizeTenant(value: string): string {
 
 function normalizePreset(value: unknown): OAuthPreset {
   return value === 'custom' ? 'custom' : 'thunderbird';
+}
+
+function oauthSettingsFromBody(body: Record<string, unknown>): OutlookOAuthSettings {
+  return getOAuthSettings(normalizePreset(body.preset), {
+    clientId: typeof body.clientId === 'string' ? body.clientId : undefined,
+    redirectUri: typeof body.redirectUri === 'string' ? body.redirectUri : undefined,
+    scopes: typeof body.scopes === 'string' ? body.scopes : undefined,
+    tenant: typeof body.tenant === 'string' ? body.tenant : undefined,
+  });
 }
 
 function getOAuthSettings(preset: OAuthPreset, overrides: Partial<OutlookOAuthSettings> = {}): OutlookOAuthSettings {
@@ -494,13 +503,7 @@ outlookRoutes.post('/outlook/oauth/start', async (c) => {
     return c.json({ error: `Outlook account status '${account.token_status || 'unchecked'}' is not completable via OAuth` }, 409);
   }
 
-  const preset = normalizePreset(body.preset);
-  const settings = getOAuthSettings(preset, {
-    clientId: typeof body.clientId === 'string' ? body.clientId : undefined,
-    redirectUri: typeof body.redirectUri === 'string' ? body.redirectUri : undefined,
-    scopes: typeof body.scopes === 'string' ? body.scopes : undefined,
-    tenant: typeof body.tenant === 'string' ? body.tenant : undefined,
-  });
+  const settings = oauthSettingsFromBody(body);
   if (!settings.clientId && account.client_id) settings.clientId = account.client_id;
   const settingsError = ensureOAuthSettings(settings);
   if (settingsError) return c.json({ error: settingsError }, 400);
@@ -608,13 +611,7 @@ outlookRoutes.post('/outlook/oauth/password', async (c) => {
 
 outlookRoutes.post('/outlook/oauth/automation/claim', async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const preset = normalizePreset(body.preset);
-  const settings = getOAuthSettings(preset, {
-    clientId: typeof body.clientId === 'string' ? body.clientId : undefined,
-    redirectUri: typeof body.redirectUri === 'string' ? body.redirectUri : undefined,
-    scopes: typeof body.scopes === 'string' ? body.scopes : undefined,
-    tenant: typeof body.tenant === 'string' ? body.tenant : undefined,
-  });
+  const settings = oauthSettingsFromBody(body);
   const error = ensureOAuthSettings(settings);
   if (error) return c.json({ error }, 400);
 
@@ -687,7 +684,7 @@ outlookRoutes.get('/outlook/accounts', (c) => {
   // an inbox's address is `local+tag@domain` while the account is `local@domain`,
   // so an address join would report "never used" for every alias inbox.
   let sql = `SELECT oa.email, oa.token_status, oa.assigned_inbox_id, oa.group_name, oa.account_type, oa.created_at, oa.token_renewed_at, oa.last_checked_at, oa.oauth_last_error,
-             (SELECT id FROM inboxes WHERE provider='outlook' AND COALESCE(json_extract(auth_data, '$.email'), address) = oa.email ORDER BY created_at DESC LIMIT 1) as last_inbox_id
+             (SELECT id FROM inboxes WHERE provider='outlook' AND ${OUTLOOK_INBOX_ACCOUNT_SQL} = oa.email ORDER BY created_at DESC LIMIT 1) as last_inbox_id
              FROM outlook_accounts oa WHERE 1=1`;
   const conditions: string[] = [];
   const params: string[] = [];
@@ -761,7 +758,7 @@ function accountLeases(email: string): Lease[] {
     getDb(),
     `SELECT id, address, target_service, created_at, closed_at, expires_at, status
      FROM inboxes
-     WHERE provider = 'outlook' AND COALESCE(json_extract(auth_data, '$.email'), address) = ?
+     WHERE provider = 'outlook' AND ${OUTLOOK_INBOX_ACCOUNT_SQL} = ?
      ORDER BY datetime(created_at) DESC`,
     email,
   );
@@ -831,10 +828,7 @@ outlookRoutes.get('/outlook/accounts/:email/mailbox', async (c) => {
   const exists = getRow<{ email: string }>(getDb(), `SELECT email FROM outlook_accounts WHERE email = ?`, email);
   if (!exists) return c.json({ error: 'Outlook account not found' }, 404);
 
-  const requested = parseInt(c.req.query('limit') || '', 10);
-  const limit = Number.isFinite(requested)
-    ? Math.min(MAILBOX_MAX_LIMIT, Math.max(1, requested))
-    : MAILBOX_DEFAULT_LIMIT;
+  const limit = parseClampedInt(c.req.query('limit'), MAILBOX_DEFAULT_LIMIT, 1, MAILBOX_MAX_LIMIT);
 
   const leases = accountLeases(email);
 
@@ -876,23 +870,19 @@ outlookRoutes.get('/outlook/accounts/:email/mailbox/:mid', async (c) => {
 
 outlookRoutes.delete('/outlook/accounts', async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const emails: string[] = body.emails || [];
-  if (!emails.length) return c.json({ error: 'Missing required field: emails' }, 400);
+  if (!isNonBlankStringArray(body.emails) || body.emails.length === 0) {
+    return c.json({ error: 'emails must be a non-empty array of strings' }, 400);
+  }
+  const emails = body.emails;
 
   const db = getDb();
+  const stmt = db.prepare(`DELETE FROM outlook_accounts WHERE email = ? AND assigned_inbox_id IS NULL`);
   let deleted = 0;
-  for (const email of emails) {
-    const row = getRow<{ count: number }>(
-      db,
-      `SELECT COUNT(*) AS count FROM outlook_accounts WHERE email = ? AND assigned_inbox_id IS NULL`,
-      email,
-    ) ?? { count: 0 };
-    const count = row.count;
-    if (count > 0) {
-      db.prepare(`DELETE FROM outlook_accounts WHERE email = ? AND assigned_inbox_id IS NULL`).run(email);
-      deleted++;
+  db.transaction(() => {
+    for (const email of emails) {
+      deleted += stmt.run(email).changes;
     }
-  }
+  })();
   return c.json({ deleted, requested: emails.length });
 });
 
@@ -944,9 +934,11 @@ async function checkOutlookBatchAccount(row: OutlookCredentialRow) {
 
 outlookRoutes.post('/outlook/check', async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const rows = selectOutlookBatchAccounts(body.emails);
+  const emails: unknown = body.emails === undefined ? [] : body.emails;
+  if (!isNonBlankStringArray(emails)) return c.json({ error: 'emails must be an array of non-blank strings' }, 400);
+  const rows = selectOutlookBatchAccounts(emails);
   const concurrency = outlookBatchConcurrency();
-  const scope = body.emails?.length ? body.emails : ['*'];
+  const scope = emails;
   const target = (row: OutlookCredentialRow): OutlookRetryTarget => ({ email: row.email, action: 'check' });
   if (body.background === true) {
     c.header('Cache-Control', 'no-store');
@@ -1005,9 +997,11 @@ async function renewOutlookBatchAccount(row: OutlookCredentialRow) {
 
 outlookRoutes.post('/outlook/renew', async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const rows = selectOutlookBatchAccounts(body.emails);
+  const emails: unknown = body.emails === undefined ? [] : body.emails;
+  if (!isNonBlankStringArray(emails)) return c.json({ error: 'emails must be an array of non-blank strings' }, 400);
+  const rows = selectOutlookBatchAccounts(emails);
   const concurrency = outlookBatchConcurrency();
-  const scope = body.emails?.length ? body.emails : ['*'];
+  const scope = emails;
   const target = (row: OutlookCredentialRow): OutlookRetryTarget => ({ email: row.email, action: 'renew' });
   if (body.background === true) {
     c.header('Cache-Control', 'no-store');

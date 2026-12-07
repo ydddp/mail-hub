@@ -8,6 +8,7 @@ import { createLogger } from './logger.js';
 import { errorMessage, httpStatus, ImapAddressConflictError, InvalidImapUsernameError, isImapAddressConflict, isTransientUpstreamError, NoAssetCreatedError, retryAfterHeader, TemplateCreationRecoveryError } from './errors.js';
 import { EXAMPLE_SERVICE_RE, evaluateDispatch } from './dispatch-rules.js';
 import { claimCreationRecovery } from './creation-recovery.js';
+import { canonicalBlockDomain } from './mail-address.js';
 
 const log = createLogger('dispatcher');
 
@@ -108,14 +109,6 @@ function isDomainBlocked(domain: string, blockedSet: Set<string>): boolean {
     if (blockedSet.has(parts.slice(i).join('.'))) return true;
   }
   return false;
-}
-
-// Domains are user-entered (IMAP catch-alls especially) and can carry stray
-// case or whitespace. Normalize both the candidate and the stored block list
-// through the same funnel so a lowercase block rule cannot be bypassed by a
-// mixed-case domain.
-function canonicalBlockDomain(domain: string): string {
-  return domain.trim().replace(/[A-Z]/g, (char) => char.toLowerCase());
 }
 
 function getBlockedDomains(service: string): Set<string> {

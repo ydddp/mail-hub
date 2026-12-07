@@ -1,4 +1,4 @@
-import { BaseProvider, type ProviderMeta, type InboxData, type Message, type MessageDetail } from './base.js';
+import { BaseProvider, isMessageObject, readMessageId, type ProviderMeta, type InboxData, type Message, type MessageDetail } from './base.js';
 import { fetchWithTimeout, randomString } from '../utils.js';
 import { randomSecret } from '../crypto.js';
 import { createLogger } from '../logger.js';
@@ -13,16 +13,6 @@ import { TemplateCreationRecoveryError } from '../errors.js';
 
 type JsonMap = Record<string, unknown>;
 const log = createLogger('template-provider');
-
-function isMessageObject(value: unknown): value is JsonMap {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function readMessageId(value: unknown): string | undefined {
-  if (typeof value === 'string' && value.trim()) return value;
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  return undefined;
-}
 
 async function readMessageResponse(response: Response): Promise<unknown> {
   if (!response.ok) throw new UpstreamHttpError('Template message read failed', response.status, response.headers.get('Retry-After'));
@@ -230,7 +220,7 @@ export class TemplateProvider extends BaseProvider {
     return headers;
   }
 
-  private buildUrl(path: string, vars: Record<string, string>, authFrom?: 'provider' | 'inbox', inbox?: InboxData, authField?: string): string {
+  private buildUrl(path: string, vars: Record<string, string>, authFrom?: 'provider' | 'inbox', inbox?: InboxData): string {
     const base = inbox?.apiBase || this.cfg.apiBase;
     let url = base + interpolate(path, vars);
     if (authFrom === 'provider' && this.cfg.auth.type === 'query' && this.cfg.auth.queryParam && this.cfg.auth.value) {
@@ -459,7 +449,7 @@ export class TemplateProvider extends BaseProvider {
   async getMessages(inbox: InboxData): Promise<Message[]> {
     const { messages } = this.cfg;
     const vars = { ...inbox.authData, address: inbox.address };
-    const url = this.buildUrl(messages.path, vars, messages.authFrom, inbox, messages.authField);
+    const url = this.buildUrl(messages.path, vars, messages.authFrom, inbox);
     const headers = messages.authFrom === 'inbox' ? this.buildInboxHeaders(inbox, messages.authField) : this.buildGlobalHeaders();
     const rawBody = messages.body ? interpolateBody(messages.body, vars) : undefined;
     const serialized = rawBody ? serializeBody(rawBody, messages.bodyType) : undefined;
@@ -523,7 +513,7 @@ export class TemplateProvider extends BaseProvider {
     }
 
     const vars = { ...inbox.authData, address: inbox.address, messageId };
-    const url = this.buildUrl(messageDetail.path, vars, messageDetail.authFrom, inbox, messageDetail.authField);
+    const url = this.buildUrl(messageDetail.path, vars, messageDetail.authFrom, inbox);
     const headers = messageDetail.authFrom === 'inbox' ? this.buildInboxHeaders(inbox, messageDetail.authField) : this.buildGlobalHeaders();
     const rawBody = messageDetail.body ? interpolateBody(messageDetail.body, vars) : undefined;
     const serialized = rawBody ? serializeBody(rawBody, messageDetail.bodyType) : undefined;
@@ -550,7 +540,7 @@ export class TemplateProvider extends BaseProvider {
     if (!this.cfg.deleteInbox) return;
     const del = this.cfg.deleteInbox;
     const vars = { ...inbox.authData, address: inbox.address };
-    const url = this.buildUrl(del.path, vars, del.authFrom, inbox, del.authField);
+    const url = this.buildUrl(del.path, vars, del.authFrom, inbox);
     const headers = del.authFrom === 'inbox' ? this.buildInboxHeaders(inbox, del.authField) : this.buildGlobalHeaders();
     await fetchWithTimeout(url, { method: del.method, headers, retryMode: 'never' });
   }

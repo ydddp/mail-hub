@@ -104,9 +104,11 @@ export function retryAfterHeader(error: unknown): string | undefined {
   return typeof retryAfter === 'string' ? retryAfter : undefined;
 }
 
-export function isRateLimitError(error: unknown): boolean {
-  if (httpStatus(error, 0) === 429) return true;
-  return /\b429\b|rate[- ]?limit|too many requests/i.test(errorMessage(error));
+export function isNetworkError(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  if (error instanceof DOMException && error.name === 'TimeoutError') return true;
+  const code = errorCode(error);
+  return !!code && /^(ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|UND_ERR_HEADERS_TIMEOUT)$/.test(code);
 }
 
 export function isTransientUpstreamError(error: unknown): boolean {
@@ -115,10 +117,7 @@ export function isTransientUpstreamError(error: unknown): boolean {
   if (error instanceof TemplateCreationRecoveryError) return isTransientUpstreamError(error.cause);
   const status = httpStatus(error, 0);
   if (status >= 500 && status < 600) return true;
-  if (error instanceof TypeError) return true;
-  if (error instanceof DOMException && error.name === 'TimeoutError') return true;
-  const code = errorCode(error);
-  return !!code && /^(ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|UND_ERR_HEADERS_TIMEOUT)$/.test(code);
+  return isNetworkError(error);
 }
 
 export function jsonStatus(status: number): ContentfulStatusCode {

@@ -11,6 +11,11 @@ import { parseTimestamp } from './time.js';
 const log = createLogger('db');
 
 let db: Database.Database;
+const SQL_TRIM_WHITESPACE = 'char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)';
+
+export const BLOCK_DOMAIN_SQL = `lower(trim(domain, ${SQL_TRIM_WHITESPACE}))`;
+export const OUTLOOK_AUTH_EMAIL_SQL = "CASE WHEN json_valid(auth_data) THEN json_extract(auth_data, '$.email') END";
+export const OUTLOOK_INBOX_ACCOUNT_SQL = `COALESCE(${OUTLOOK_AUTH_EMAIL_SQL}, address)`;
 
 /** SQLite lower() and this funnel both fold ASCII only. Match JS trim in SQL. */
 export function canonicalImapAddress(value: string): string {
@@ -21,7 +26,7 @@ export function canonicalImapAddress(value: string): string {
 }
 
 function imapAddressSql(column: string): string {
-  const whitespace = 'char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)';
+  const whitespace = SQL_TRIM_WHITESPACE;
   const separator = `instr(${column}, '@')`;
   return `lower(CASE WHEN ${separator} = 0 THEN trim(${column}, ${whitespace})
     ELSE trim(substr(${column}, 1, ${separator} - 1), ${whitespace}) || '@'
@@ -503,19 +508,26 @@ export function initDb(): Database.Database {
     CREATE INDEX IF NOT EXISTS idx_outlook_oauth_email ON outlook_oauth_sessions(email);
     CREATE INDEX IF NOT EXISTS idx_outlook_oauth_state ON outlook_oauth_sessions(state_hash);
     CREATE INDEX IF NOT EXISTS idx_outlook_oauth_status ON outlook_oauth_sessions(status);
+    CREATE INDEX IF NOT EXISTS idx_inboxes_outlook_account_created
+      ON inboxes(${OUTLOOK_INBOX_ACCOUNT_SQL}, created_at DESC)
+      WHERE provider = 'outlook';
   `);
 
   seedServiceStats(db);
 
   if (config.apiSecret) {
     const unmigrated = allRows<{ key: string }>(db, `SELECT key FROM api_keys WHERE key LIKE 'mk_%'`);
-    for (const { key: plainKey } of unmigrated) {
-      const hashed = hashApiKey(plainKey);
-      const encrypted = encryptApiKey(plainKey, config.apiSecret);
-      db.prepare(`UPDATE api_keys SET key = ?, key_encrypted = ? WHERE key = ?`).run(hashed, encrypted, plainKey);
-      db.prepare(`UPDATE inboxes SET owner_key = ? WHERE owner_key = ?`).run(hashed, plainKey);
-    }
     if (unmigrated.length > 0) {
+      const updateKey = db.prepare(`UPDATE api_keys SET key = ?, key_encrypted = ? WHERE key = ?`);
+      const updateOwner = db.prepare(`UPDATE inboxes SET owner_key = ? WHERE owner_key = ?`);
+      db.transaction(() => {
+        for (const { key: plainKey } of unmigrated) {
+          const hashed = hashApiKey(plainKey);
+          const encrypted = encryptApiKey(plainKey, config.apiSecret);
+          updateKey.run(hashed, encrypted, plainKey);
+          updateOwner.run(hashed, plainKey);
+        }
+      })();
       log.info('migrated API keys to hash storage', { count: unmigrated.length });
     }
   }
@@ -553,17 +565,47 @@ export function seedServiceStats(database: Database.Database): void {
   `);
 }
 
+const STATEMENT_CACHE_LIMIT = 512;
+const statementCache = new WeakMap<Database.Database, Map<string, Database.Statement>>();
+
+export function prepareCached(database: Database.Database, sql: string): Database.Statement {
+  let cache = statementCache.get(database);
+  if (!cache) {
+    cache = new Map();
+    statementCache.set(database, cache);
+  }
+  let stmt = cache.get(sql);
+  if (!stmt) {
+    if (cache.size >= STATEMENT_CACHE_LIMIT) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    stmt = database.prepare(sql);
+    cache.set(sql, stmt);
+  }
+  return stmt;
+}
+
 export function getRow<T>(database: Database.Database, sql: string, ...params: unknown[]): T | undefined {
-  return database.prepare(sql).get(...params) as T | undefined;
+  return prepareCached(database, sql).get(...params) as T | undefined;
 }
 
 export function allRows<T>(database: Database.Database, sql: string, ...params: unknown[]): T[] {
-  return database.prepare(sql).all(...params) as T[];
+  return prepareCached(database, sql).all(...params) as T[];
 }
 
 export function getSetting(key: string, defaultValue = ''): string {
   const row = getRow<{ value: string }>(getDb(), `SELECT value FROM settings WHERE key = ?`, key);
   return row?.value ?? defaultValue;
+}
+
+export function insertDomainBlock(
+  database: Database.Database, service: string, domain: string, provider: string | null, reason: string | null,
+): boolean {
+  return prepareCached(database, `
+    INSERT OR IGNORE INTO blocks (service, domain, provider, reason)
+    SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM blocks WHERE service = ? AND ${BLOCK_DOMAIN_SQL} = ?)
+  `).run(service, domain, provider, reason, service, domain).changes === 1;
 }
 
 export function buildSetClause(body: Record<string, unknown>, fieldMap: Record<string, (v: unknown) => unknown>): { setClause: string; params: unknown[] } | null {
@@ -580,7 +622,7 @@ export function buildSetClause(body: Record<string, unknown>, fieldMap: Record<s
 }
 
 export function setSetting(key: string, value: string): void {
-  getDb().prepare(`
+  prepareCached(getDb(), `
     INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now'))
     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')
   `).run(key, value);
@@ -589,7 +631,7 @@ export function setSetting(key: string, value: string): void {
 export function bumpServiceCreated(name: string): void {
   const service = typeof name === 'string' ? name.trim() : '';
   if (!service) return;
-  getDb().prepare(`
+  prepareCached(getDb(), `
     INSERT INTO service_stats (name, inbox_count, first_used_at, last_used_at)
     VALUES (?, 1, datetime('now'), datetime('now'))
     ON CONFLICT(name) DO UPDATE SET
@@ -603,7 +645,7 @@ export function bumpServiceReported(name: string, success: boolean): void {
   if (!service) return;
   // Column picked from a boolean, never from user input.
   const column = success ? 'success_count' : 'fail_count';
-  getDb().prepare(`
+  prepareCached(getDb(), `
     INSERT INTO service_stats (name, ${column}, first_used_at, last_used_at)
     VALUES (?, 1, datetime('now'), datetime('now'))
     ON CONFLICT(name) DO UPDATE SET ${column} = ${column} + 1
@@ -677,5 +719,5 @@ function pruneBackups(): void {
 }
 
 export function logActivity(type: string, text: string): void {
-  db.prepare(`INSERT INTO activity_log (type, text) VALUES (?, ?)`).run(type, text);
+  prepareCached(db, `INSERT INTO activity_log (type, text) VALUES (?, ?)`).run(type, text);
 }

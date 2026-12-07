@@ -4,6 +4,7 @@ import { getDb, getRow, setSetting } from '../src/db.js';
 import { registry } from '../src/providers/registry.js';
 import { FakeProvider } from './helpers/fake-provider.js';
 import { IcloudProvider } from '../src/providers/icloud.js';
+import { app, authHeaders } from './helpers/http.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -37,6 +38,54 @@ function insertShortAccount(email: string, refreshToken: string): void {
 }
 
 describe('expired inbox cleanup', () => {
+  it.each(['manual close', 'expiry', 'legacy closed'])('purges YYDS history after %s without decrementing another inbox on the same key', async (path) => {
+    const db = getDb();
+    const alreadyClosed = path === 'legacy closed';
+    db.prepare("INSERT INTO yyds_accounts (api_key, inbox_count) VALUES ('shared-key', ?)").run(alreadyClosed ? 1 : 2);
+    insertHistoryInbox('remaining', null, endTimestamp(-1), 'active', 'yyds');
+    insertHistoryInbox('retiring', alreadyClosed ? endTimestamp(31) : null,
+      path === 'expiry' ? endTimestamp(1) : null, alreadyClosed ? 'closed' : 'active', 'yyds');
+    db.prepare('UPDATE inboxes SET auth_data = ?').run(JSON.stringify({ apiKey: 'shared-key' }));
+    const count = () => db.prepare("SELECT inbox_count FROM yyds_accounts WHERE api_key = 'shared-key'").get();
+
+    if (path === 'manual close') {
+      const close = () => app.request('/api/inbox/retiring', { method: 'DELETE', headers: authHeaders() });
+      const responses = await Promise.all([close(), close()]);
+      expect(responses.map(response => response.status)).toEqual([200, 200]);
+    } else {
+      await cleanupExpired();
+    }
+    expect(count()).toEqual({ inbox_count: 1 });
+
+    db.prepare("UPDATE inboxes SET closed_at = ? WHERE id = 'retiring'").run(endTimestamp(31));
+    await cleanupExpired();
+    expect(db.prepare("SELECT id, status FROM inboxes").all()).toEqual([{ id: 'remaining', status: 'active' }]);
+    expect(count()).toEqual({ inbox_count: 1 });
+  });
+
+  it.each(['manual close', 'expiry'])('keeps the YYDS inbox open if counting fails during %s', async (path) => {
+    const db = getDb();
+    db.prepare("INSERT INTO yyds_accounts (api_key, inbox_count) VALUES ('retry-key', 1)").run();
+    insertHistoryInbox('retry', null, endTimestamp(1), 'active', 'yyds');
+    db.prepare("UPDATE inboxes SET auth_data = ? WHERE id = 'retry'").run(JSON.stringify({ apiKey: 'retry-key' }));
+    db.exec("CREATE TEMP TRIGGER deny_yyds_decrement BEFORE UPDATE OF inbox_count ON yyds_accounts BEGIN SELECT RAISE(ABORT, 'count unavailable'); END;");
+    try {
+      if (path === 'manual close') {
+        const response = await app.request('/api/inbox/retry', { method: 'DELETE', headers: authHeaders() });
+        expect(response.status).toBe(500);
+      } else {
+        await cleanupExpired();
+      }
+      expect(db.prepare("SELECT status FROM inboxes WHERE id = 'retry'").get()).toEqual({ status: 'active' });
+    } finally {
+      db.exec('DROP TRIGGER deny_yyds_decrement');
+    }
+
+    await cleanupExpired();
+    expect(db.prepare("SELECT status FROM inboxes WHERE id = 'retry'").get()).toEqual({ status: 'closed' });
+    expect(db.prepare("SELECT inbox_count FROM yyds_accounts WHERE api_key = 'retry-key'").get()).toEqual({ inbox_count: 0 });
+  });
+
   it.each([null, 1, 0])('releases expired iCloud ownership with marker %s and fences the later purge replay', async active => {
     const db = getDb();
     setSetting('retention_inbox_days', '30');

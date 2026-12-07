@@ -1,6 +1,6 @@
 import { providerTime, toUtcIso } from '../time.js';
-import { BaseProvider, PROVIDER, type InboxData, type Message, type MessageDetail, type ProviderDomainMode, type ProviderMeta } from './base.js';
-import { allRows, getDb, getRow } from '../db.js';
+import { BaseProvider, isMessageObject, PROVIDER, readMessageId, type InboxData, type Message, type MessageDetail, type ProviderDomainMode, type ProviderMeta } from './base.js';
+import { allRows, getDb, getRow, prepareCached } from '../db.js';
 import { fetchWithTimeout, formatSender, todayDateString } from '../utils.js';
 import { createLogger } from '../logger.js';
 import { logIgnoredError, NoAssetCreatedError, UpstreamHttpError } from '../errors.js';
@@ -68,16 +68,6 @@ interface YydsResponse<T> {
   success?: boolean;
   data?: T;
   error?: string;
-}
-
-function isMessageObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function readMessageId(value: unknown): string | undefined {
-  if (typeof value === 'string' && value.trim()) return value;
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  return undefined;
 }
 
 async function readMessageResponse(response: Response, operation: 'message' | 'token' = 'message'): Promise<Record<string, unknown>> {
@@ -258,7 +248,7 @@ export class YydsProvider extends BaseProvider {
     const available = getRow<{ api_key: string; supports_wildcard: number | null }>(db,
       `SELECT api_key, supports_wildcard FROM yyds_accounts
        WHERE status = 'active' ${quota}
-       ORDER BY last_used_at ASC NULLS FIRST LIMIT 1`,
+       ORDER BY (COALESCE(supports_wildcard, -1) = 1) ASC, last_used_at ASC NULLS FIRST LIMIT 1`,
     );
     if (!available) return null;
     return { apiKey: available.api_key, supportsWildcard: available.supports_wildcard };
@@ -498,7 +488,7 @@ export class YydsProvider extends BaseProvider {
     const addr = encodeURIComponent(inbox.authData.address || inbox.address);
     if (inbox.authData.apiKey) this.recordApiCall(inbox.authData.apiKey);
 
-    const res = await fetchWithTimeout(`${base}/messages/${messageId}?address=${addr}`, {
+    const res = await fetchWithTimeout(`${base}/messages/${encodeURIComponent(messageId)}?address=${addr}`, {
       headers: this.authHeaders(inbox),
     });
     const data = await readMessageResponse(res);
@@ -526,7 +516,7 @@ export class YydsProvider extends BaseProvider {
     const accountId = inbox.authData.accountId;
     if (!accountId) return;
     if (inbox.authData.apiKey) this.recordApiCall(inbox.authData.apiKey);
-    await fetchWithTimeout(`${base}/accounts/${accountId}`, {
+    await fetchWithTimeout(`${base}/accounts/${encodeURIComponent(accountId)}`, {
       method: 'DELETE',
       headers: this.authHeaders(inbox),
     }).catch((error: unknown) => {
@@ -536,8 +526,10 @@ export class YydsProvider extends BaseProvider {
 
   async releaseInbox(inbox: InboxData): Promise<void> {
     if (!inbox.authData.apiKey) return;
-    getDb().prepare(
-      `UPDATE yyds_accounts SET inbox_count = MAX(0, inbox_count - 1) WHERE api_key = ?`
-    ).run(inbox.authData.apiKey);
+    decrementYydsInboxCount(getDb(), inbox.authData.apiKey);
   }
+}
+
+export function decrementYydsInboxCount(db: ReturnType<typeof getDb>, apiKey: string): void {
+  prepareCached(db, 'UPDATE yyds_accounts SET inbox_count = MAX(0, inbox_count - 1) WHERE api_key = ?').run(apiKey);
 }

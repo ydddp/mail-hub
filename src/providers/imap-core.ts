@@ -74,11 +74,11 @@ export interface BodyNode {
  * FETCH rather than just that part, so the structure must be read first.
  */
 export function selectBodyParts(root: BodyNode | undefined): { text?: string; html?: string } {
-  if (!root) return {};
+  if (!root || (root.disposition ?? '').toLowerCase() === 'attachment') return {};
 
   // Non-multipart message: RFC 3501 numbers the whole body as part 1.
   if (!root.childNodes?.length) {
-    const type = root.type ?? '';
+    const type = (root.type ?? '').toLowerCase();
     if (type === 'text/html') return { html: '1' };
     if (type.startsWith('text/')) return { text: '1' };
     return {};
@@ -88,14 +88,15 @@ export function selectBodyParts(root: BodyNode | undefined): { text?: string; ht
   let html: string | undefined;
   const walk = (node: BodyNode): void => {
     for (const child of node.childNodes ?? []) {
+      // An attachment is not the message body even when it is multipart or text/*.
+      if ((child.disposition ?? '').toLowerCase() === 'attachment') continue;
       if (child.childNodes?.length) {
         walk(child);
         continue;
       }
-      // An attachment is not the message body even when it is text/*.
-      if (child.disposition === 'attachment') continue;
-      if (!text && child.type === 'text/plain') text = child.part;
-      if (!html && child.type === 'text/html') html = child.part;
+      const type = (child.type ?? '').toLowerCase();
+      if (!text && type === 'text/plain') text = child.part;
+      if (!html && type === 'text/html') html = child.part;
     }
   };
   walk(root);
@@ -169,6 +170,7 @@ async function acquire(creds: ImapCreds): Promise<{ client: ImapFlow; entry: Poo
   if (existing?.credentialFingerprint === fingerprint) {
     clearTimeout(existing.timer);
     existing.timer = setTimeout(() => evictClient(creds.poolKey, existing), IDLE_MS);
+    existing.timer.unref?.();
     return { client: await existing.clientPromise, entry: existing };
   }
   if (existing) evictClient(creds.poolKey, existing);
@@ -182,6 +184,7 @@ async function acquire(creds: ImapCreds): Promise<{ client: ImapFlow; entry: Poo
     timer: setTimeout(() => evictClient(creds.poolKey, entry), IDLE_MS),
     credentialFingerprint: fingerprint,
   };
+  entry.timer.unref?.();
   pool.set(creds.poolKey, entry);
   try {
     return { client: await entry.clientPromise, entry };

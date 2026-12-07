@@ -1,8 +1,11 @@
+import type Database from 'better-sqlite3';
+import { prepareCached } from './db.js';
 import { parseTimestamp } from './time.js';
 import { registry } from './providers/registry.js';
 import { PROVIDER, type InboxData } from './providers/base.js';
 import { createLogger } from './logger.js';
 import { logIgnoredError } from './errors.js';
+import { decrementYydsInboxCount } from './providers/yyds.js';
 
 const log = createLogger('inbox-lifecycle');
 
@@ -102,14 +105,24 @@ export function rowToInboxData(row: { id: string; address: string; auth_data: st
   };
 }
 
-export function parseStoredInbox(row: {
+export interface StoredInboxRow {
   id: string;
   provider: string;
   address: string;
   auth_data: string;
   api_base: string | null;
-}): StoredInbox {
+}
+
+export function parseStoredInbox(row: StoredInboxRow): StoredInbox {
   return { id: row.id, ...rowToInboxData(row) };
+}
+
+/** Called only for a row claimed by the close, inside the same transaction. */
+export function releaseClosedYydsInbox(db: Database.Database, row: StoredInboxRow): void {
+  if (row.provider !== PROVIDER.YYDS) return;
+  const extracted = prepareCached(db, "SELECT CASE WHEN json_valid(?) THEN json_extract(?, '$.apiKey') END AS apiKey")
+    .get(row.auth_data, row.auth_data) as { apiKey: unknown };
+  if (typeof extracted.apiKey === 'string') decrementYydsInboxCount(db, extracted.apiKey);
 }
 
 export async function releaseInboxResources(
@@ -124,6 +137,9 @@ export async function releaseInboxResources(
     });
   }
 
+  // Saved YYDS inboxes release their shared-key count in the close transaction.
+  // The provider hook still compensates failed INSERTs after an upstream create.
+  if (inbox.provider === PROVIDER.YYDS) return;
   await provider?.releaseInbox(inbox, inbox.id).catch((error: unknown) => {
     logIgnoredError(log, 'provider inbox release failed', error, { inboxId: inbox.id, provider: inbox.provider });
   });

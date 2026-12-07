@@ -118,6 +118,11 @@ describe('code-extractor', () => {
   });
 
   describe('HTML handling', () => {
+    it('does not mistake an escaped entity number for the verification code', () => {
+      const html = '<p>Verification code: &amp;#123456;</p><p>OTP: 482910</p>';
+      expect(extractCodes({ subject: '', html }).map(code => code.value)).toEqual(['482910']);
+    });
+
     it('strips HTML tags and extracts from content', () => {
       const html = '<div>Your verification code is <b>394821</b></div>';
       const results = extractCodes({ subject: '', html });

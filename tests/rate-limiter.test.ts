@@ -48,6 +48,20 @@ describe('create reservations', () => {
     expect(rateLimiter.getCreateStatus('reserved').currentCount).toBe(1);
   });
 
+  it('expires both kinds of quota entries after wall-clock time moves backward', () => {
+    setup();
+    const start = Date.now();
+    rateLimiter.reserveCreate('reserved');
+    rateLimiter.recordPoll('reserved');
+    vi.setSystemTime(start - 30_000);
+    rateLimiter.reserveCreate('reserved');
+    rateLimiter.recordPoll('reserved');
+
+    vi.setSystemTime(start + 30_000);
+    expect(rateLimiter.getCreateStatus('reserved')).toMatchObject({ currentCount: 1, available: true });
+    expect(rateLimiter.getPollStatus('reserved').currentCount).toBe(1);
+  });
+
   it.each(['duplicate', 'expired', 'wrong provider', 'unknown id'])('ignores a %s refund', (kind) => {
     setup();
     const a = rateLimiter.reserveCreate('reserved')!;
