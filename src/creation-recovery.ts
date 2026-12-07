@@ -169,12 +169,12 @@ export function creationRecoveryFailure(id: string, cause: unknown, phase: 'auth
 
 /** Must run inside the caller's inbox INSERT transaction. No FK: claim survives purge. */
 export function claimCreationRecovery(id: string, inboxId: string, inbox: InboxData): void {
+  const now = new Date().toISOString();
   const result = getDb().prepare(`UPDATE creation_recoveries
     SET phase = 'claimed', claimed_inbox_id = ?, claimed_at = ?, updated_at = ?
     WHERE id = ? AND phase = 'ready' AND claimed_inbox_id IS NULL AND provider = ? AND address = ? AND api_base = ?
       AND expires_at > ? AND (operation_id IS NULL OR operation_lease_until <= ?)`)
-    .run(inboxId, new Date().toISOString(), new Date().toISOString(), id, inbox.provider, inbox.address, inbox.apiBase,
-      new Date().toISOString(), new Date().toISOString());
+    .run(inboxId, now, now, id, inbox.provider, inbox.address, inbox.apiBase, now, now);
   if (result.changes !== 1) throw new TemplateCreationRecoveryError(id);
 }
 

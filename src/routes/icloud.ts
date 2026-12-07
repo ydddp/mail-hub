@@ -2,7 +2,7 @@ import { utcFields } from '../time.js';
 import { Hono } from 'hono';
 import { randomUUID } from 'crypto';
 import { getDb, getRow, logActivity } from '../db.js';
-import type { AdminEnv } from './admin.js';
+import { requireAdmin, type AdminEnv } from './admin.js';
 import { IcloudClient, IcloudDefinitiveRejection, MAILHUB_HME_LABEL, MAILHUB_HME_NOTE } from '../providers/icloud-client.js';
 import { testConnection } from '../providers/imap-core.js';
 import { parseCookieBlob } from '../providers/icloud-cookie.js';
@@ -14,12 +14,7 @@ import { createLogger } from '../logger.js';
 export const icloudRoutes = new Hono<AdminEnv>();
 const log = createLogger('icloud-route');
 
-icloudRoutes.use('/icloud/*', async (c, next) => {
-  if (!c.get('isAdmin')) {
-    return c.json({ error: 'Admin access required' }, 403);
-  }
-  await next();
-});
+icloudRoutes.use('/icloud/*', requireAdmin);
 
 // Secrets never leave the server: cookies and the app-specific password are
 // write-only, matching how imap_accounts.password is handled.

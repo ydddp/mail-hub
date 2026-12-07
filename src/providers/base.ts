@@ -94,6 +94,16 @@ export interface MailboxScanControl {
 
 export type ProviderDomainMode = 'endpoint' | 'static' | 'from_create';
 
+export function isMessageObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function readMessageId(value: unknown): string | undefined {
+  if (typeof value === 'string' && value.trim()) return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return undefined;
+}
+
 export abstract class BaseProvider {
   abstract meta: ProviderMeta;
 

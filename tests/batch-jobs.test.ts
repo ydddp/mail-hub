@@ -56,6 +56,18 @@ function slowUpstream() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('background pool operations', () => {
+  it.each([
+    ['outlook/check', 'emails'],
+    ['outlook/renew', 'emails'],
+    ['yyds/check', 'keys'],
+  ])('rejects malformed selections on %s before starting a batch', async (path, field) => {
+    const fetchMock = vi.fn(); vi.stubGlobal('fetch', fetchMock);
+    const response = await post(path, { background: true, [field]: [null] });
+    expect(response.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getDb().prepare('SELECT id FROM batch_jobs').all()).toEqual([]);
+  });
+
   it.each(['check', 'renew'])('holds queued %s rows to their selection generation', async operation => {
     seed();
     let release!: () => void;

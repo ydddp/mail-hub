@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getDb, getRow } from '../src/db.js';
-import { app, jsonHeaders, jsonOf } from './helpers/http.js';
+import { app, authHeaders, jsonHeaders, jsonOf } from './helpers/http.js';
 
 interface ReportResponse {
   action: 'stats_updated' | 'fail_recorded' | 'auto_blocked';
@@ -37,6 +37,41 @@ async function reportFail(inboxId: string, service: string) {
 }
 
 describe('auto-block rules engine', () => {
+  it.each(['Example.COM', ' Sub.Example.COM\t'])('counts the historical domain %j toward the same threshold', async (legacyDomain) => {
+    createRule({ service: 'twitter.com', threshold: 2 });
+    createInbox('mailtm', 'test@Example.COM', 'legacy-domain');
+    getDb().prepare('INSERT INTO fail_log (service, provider, domain) VALUES (?, ?, ?)')
+      .run('twitter.com', 'mailtm', legacyDomain);
+
+    const data = await jsonOf<ReportResponse>(await reportFail('legacy-domain', 'twitter.com'));
+    expect(data.action).toBe('auto_blocked');
+    expect(data.blocked?.map(block => block.domain)).toEqual(['example.com']);
+  });
+
+  it('finds and preserves an existing block across case, manual creation and auto-block', async () => {
+    createRule({ service: 'twitter.com', threshold: 1 });
+    createInbox('mailtm', 'test@example.com', 'existing-block');
+    getDb().prepare('INSERT INTO blocks (service, domain) VALUES (?, ?)').run('twitter.com', ' Example.COM ');
+
+    const list = await app.request('/api/blocks?domain=EXAMPLE.com', { headers: authHeaders() });
+    expect(await list.json()).toMatchObject({ blocks: [{ domain: ' Example.COM ' }] });
+    const duplicate = await app.request('/api/blocks', {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ service: 'twitter.com', domain: 'example.com' }),
+    });
+    expect(duplicate.status).toBe(409);
+    expect(await jsonOf<ReportResponse>(await reportFail('existing-block', 'twitter.com')))
+      .toMatchObject({ action: 'fail_recorded' });
+    expect(getDb().prepare('SELECT domain FROM blocks').all()).toEqual([{ domain: ' Example.COM ' }]);
+  });
+
+  it('records a failure without a domain when a legacy address cannot be split', async () => {
+    createInbox('mailtm', 'legacy-address', 'invalid-address');
+    const response = await reportFail('invalid-address', 'twitter.com');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ action: 'fail_recorded' });
+    expect(getDb().prepare('SELECT domain FROM fail_log').all()).toEqual([]);
+  });
+
   it('blocks domain after reaching threshold', async () => {
     createRule({ threshold: 3 });
     createInbox('mailtm', 'test@example.com', 'inbox-1');

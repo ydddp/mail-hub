@@ -6,16 +6,17 @@ import { dispatch, getDomainAtLevel } from '../dispatcher.js';
 import { registry } from '../providers/registry.js';
 import { rateLimiter } from '../rate-limiter.js';
 import { extractCodes } from '../code-extractor.js';
-import { allRows, bumpServiceReported, getDb, getRow, getSetting, logActivity } from '../db.js';
-import { isMessageWithinInboxLifetime, parseInboxTimestamp, parseStoredInbox, releaseInboxResources, rowToInboxData } from '../inbox-lifecycle.js';
+import { allRows, BLOCK_DOMAIN_SQL, bumpServiceReported, getDb, getRow, getSetting, insertDomainBlock, logActivity, OUTLOOK_AUTH_EMAIL_SQL } from '../db.js';
+import { isMessageWithinInboxLifetime, parseInboxTimestamp, parseStoredInbox, releaseClosedYydsInbox, releaseInboxResources, rowToInboxData, type StoredInboxRow } from '../inbox-lifecycle.js';
 import type { MailboxScanControl, MailboxScanMeta, Message, MessageDetail } from '../providers/base.js';
 import { MESSAGE_RECIPIENTS, PROVIDER } from '../providers/base.js';
 import { stripPlusTag } from '../providers/outlook.js';
-import { foldAsciiCase } from '../mail-address.js';
+import { canonicalBlockDomain, foldAsciiCase } from '../mail-address.js';
 import { currentReadBudget, readDelay, runReadOperation, withReadBudget } from '../read-budget.js';
 import type { AdminEnv } from './admin.js';
 import { createLogger } from '../logger.js';
 import { errorMessage, httpStatus, ImapAddressConflictError, InvalidImapUsernameError, MessageNotFoundError, retryAfterHeader } from '../errors.js';
+import { parseClampedInt } from '../utils.js';
 
 const log = createLogger('inbox-route');
 
@@ -45,10 +46,11 @@ function isInboxPollingOpen(row: InboxDataRow): boolean {
   });
 }
 
-function checkAutoBlock(db: Database.Database, service: string | undefined, provider: string, domain: string): { service: string; domain: string; rule: number }[] {
-  if (!service || !domain) return [];
+function checkAutoBlock(db: Database.Database, service: string | undefined, provider: string, domain: string | undefined): { service: string; domain: string; rule: number }[] {
+  const canonicalDomain = canonicalBlockDomain(domain ?? '');
+  if (!service || !canonicalDomain) return [];
 
-  db.prepare(`INSERT INTO fail_log (service, provider, domain) VALUES (?, ?, ?)`).run(service, provider, domain);
+  db.prepare(`INSERT INTO fail_log (service, provider, domain) VALUES (?, ?, ?)`).run(service, provider, canonicalDomain);
 
   const rules = allRows<{ id: number; service: string; provider: string; threshold: number; window_hours: number; scope: string; domain_level: number }>(
     db,
@@ -61,15 +63,18 @@ function checkAutoBlock(db: Database.Database, service: string | undefined, prov
     if (ruleSvc !== '*' && ruleSvc !== service) continue;
     if (ruleProv !== '*' && ruleProv !== provider) continue;
 
-    const normDomain = getDomainAtLevel(domain, domainLevel);
+    const normDomain = getDomainAtLevel(canonicalDomain, domainLevel);
 
     let countSql = `SELECT COUNT(*) AS count FROM fail_log WHERE datetime(reported_at) > datetime('now', ?)`;
     const countParams: QueryParam[] = [`-${windowHours} hours`];
-    countSql += ` AND (domain = ? OR domain LIKE ? ESCAPE '\\')`;
+    countSql += ` AND (${BLOCK_DOMAIN_SQL} = ? OR ${BLOCK_DOMAIN_SQL} LIKE ? ESCAPE '\\')`;
     countParams.push(normDomain, `%.${normDomain.replace(/[%_\\]/g, '\\$&')}`);
     if (ruleSvc !== '*') {
       countSql += ` AND service = ?`;
       countParams.push(ruleSvc);
+    } else if (scope !== 'global') {
+      countSql += ` AND service = ?`;
+      countParams.push(service);
     }
     if (ruleProv !== '*') {
       countSql += ` AND provider = ?`;
@@ -83,9 +88,7 @@ function checkAutoBlock(db: Database.Database, service: string | undefined, prov
       const svcToBlock = ruleSvc !== '*' ? ruleSvc : (scope === 'global' ? '*' : service);
       const reason = `Auto-block: rule#${ruleId}, ${count} failures/${windowHours}h` + (scope === 'global' ? ' (global)' : '');
       try {
-        const info = db.prepare(`INSERT OR IGNORE INTO blocks (service, domain, provider, reason) VALUES (?, ?, ?, ?)`)
-          .run(svcToBlock, normDomain, provider, reason);
-        if (info.changes > 0) {
+        if (insertDomainBlock(db, svcToBlock, normDomain, provider, reason)) {
           blocked.push({ service: svcToBlock, domain: normDomain, rule: ruleId as number });
         }
       } catch (error) {
@@ -120,7 +123,7 @@ function getInboxRow<T extends object>(c: AppContext, id: string, columns: strin
  * for rows written before that field existed.
  */
 function accountEmailForInbox(db: Database.Database, c: AppContext, id: string, address: string): string {
-  const scoped = addOwnerScope(c, `SELECT json_extract(auth_data, '$.email') AS email FROM inboxes WHERE id = ?`, [id]);
+  const scoped = addOwnerScope(c, `SELECT ${OUTLOOK_AUTH_EMAIL_SQL} AS email FROM inboxes WHERE id = ?`, [id]);
   const row = getRow<{ email: string | null }>(db, scoped.sql, ...scoped.params);
   return row?.email || stripPlusTag(address);
 }
@@ -239,8 +242,8 @@ inboxRoutes.get('/inboxes', (c) => {
   ) ?? { total: 0 };
   const total = countRow.total;
 
-  const page = Math.max(1, parseInt(c.req.query('page') || '1', 10));
-  const pageSize = Math.min(100, Math.max(1, parseInt(c.req.query('pageSize') || '50', 10)));
+  const page = parseClampedInt(c.req.query('page'), 1, 1, Number.MAX_SAFE_INTEGER);
+  const pageSize = parseClampedInt(c.req.query('pageSize'), 50, 1, 100);
   sql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
   params.push(pageSize, (page - 1) * pageSize);
 
@@ -636,11 +639,11 @@ inboxRoutes.delete('/inbox/:id', async (c) => {
   }
   claimSql += ` RETURNING id, provider, address, auth_data, api_base`;
 
-  const row = getRow<{ id: string; provider: string; address: string; auth_data: string; api_base: string | null }>(
-    db,
-    claimSql,
-    ...claimParams,
-  );
+  const row = db.transaction(() => {
+    const claimed = getRow<StoredInboxRow>(db, claimSql, ...claimParams);
+    if (claimed) releaseClosedYydsInbox(db, claimed);
+    return claimed;
+  })();
   if (!row) {
     const existing = getInboxRow<{ id: string }>(c, id, 'id');
     if (!existing) return c.json({ error: 'Inbox not found' }, 404);

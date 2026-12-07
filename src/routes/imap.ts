@@ -1,7 +1,7 @@
 import { utcFields } from '../time.js';
 import { Hono } from 'hono';
 import { buildSetClause, getDb, getRow, logActivity } from '../db.js';
-import type { AdminEnv } from './admin.js';
+import { requireAdmin, type AdminEnv } from './admin.js';
 import { testImapConnection } from '../providers/imap.js';
 import { evictClient } from '../providers/imap-core.js';
 import { randomUUID } from 'crypto';
@@ -18,12 +18,7 @@ interface ImapAccountRow {
 
 export const imapRoutes = new Hono<AdminEnv>();
 
-imapRoutes.use('/imap/*', async (c, next) => {
-  if (!c.get('isAdmin')) {
-    return c.json({ error: 'Admin access required' }, 403);
-  }
-  await next();
-});
+imapRoutes.use('/imap/*', requireAdmin);
 
 imapRoutes.get('/imap/accounts', (c) => {
   const db = getDb();

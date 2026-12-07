@@ -1,8 +1,9 @@
 import { nanoid } from 'nanoid';
 import { registry } from './providers/registry.js';
 
-interface Window {
-  timestamps: number[];
+interface Queue<T> {
+  items: T[];
+  head: number;
 }
 
 interface CreateReservation {
@@ -21,51 +22,82 @@ export interface RateLimitStatus {
 }
 
 class RateLimiter {
-  private createWindows = new Map<string, CreateReservation[]>();
-  private pollWindows = new Map<string, Window>();
+  private createWindows = new Map<string, Queue<CreateReservation>>();
+  private pollWindows = new Map<string, Queue<number>>();
   private cooldowns = new Map<string, number>();
   private cooldownReasons = new Map<string, string>();
   private rateLimitFailures = new Map<string, number>();
 
-  private getWindow(map: Map<string, Window>, provider: string): Window {
-    let w = map.get(provider);
-    if (!w) {
-      w = { timestamps: [] };
-      map.set(provider, w);
+  private getOrCreateQueue<T>(map: Map<string, Queue<T>>, provider: string): Queue<T> {
+    let q = map.get(provider);
+    if (!q) {
+      q = { items: [], head: 0 };
+      map.set(provider, q);
     }
-    return w;
+    return q;
   }
 
-  private pruneWindow(w: Window, windowMs: number): void {
-    const cutoff = Date.now() - windowMs;
-    w.timestamps = w.timestamps.filter((t) => t > cutoff);
+  private pruneQueue<T>(q: Queue<T>, cutoff: number, getTs: (item: T) => number): number {
+    const items = q.items;
+    let head = q.head;
+    while (head < items.length && getTs(items[head]) <= cutoff) {
+      head++;
+    }
+    if (head >= 64 && head * 2 >= items.length) {
+      q.items = items.slice(head);
+      q.head = 0;
+    } else {
+      q.head = head;
+    }
+    return q.items.length - q.head;
   }
 
-  private getCreateReservations(provider: string): CreateReservation[] {
-    const cutoff = Date.now() - 60_000;
-    const reservations = (this.createWindows.get(provider) ?? []).filter((entry) => entry.timestamp > cutoff);
-    this.createWindows.set(provider, reservations);
-    return reservations;
+  private insertByTime<T>(q: Queue<T>, item: T, timestamp: number, getTimestamp: (item: T) => number): void {
+    let index = q.items.length;
+    // Ordinarily this is a push. If the wall clock moved back, insert before
+    // newer entries so the head still identifies what expires next.
+    while (index > q.head && getTimestamp(q.items[index - 1]) > timestamp) index--;
+    if (index === q.items.length) q.items.push(item);
+    else q.items.splice(index, 0, item);
+  }
+
+  private prunePollWindow(provider: string, now = Date.now()): Queue<number> {
+    const q = this.getOrCreateQueue(this.pollWindows, provider);
+    this.pruneQueue(q, now - 60_000, (t) => t);
+    return q;
+  }
+
+  private getCreateQueue(provider: string, now = Date.now()): Queue<CreateReservation> {
+    const q = this.getOrCreateQueue(this.createWindows, provider);
+    this.pruneQueue(q, now - 60_000, (entry) => entry.timestamp);
+    return q;
   }
 
   /** Refund only the named request after proving it produced no asset. */
   refundCreate(provider: string, reservationId: string): void {
-    const reservations = this.createWindows.get(provider);
-    if (!reservations) return;
-    this.createWindows.set(provider, reservations.filter((entry) => entry.id !== reservationId));
+    const q = this.createWindows.get(provider);
+    if (!q) return;
+    for (let i = q.head; i < q.items.length; i++) {
+      if (q.items[i].id === reservationId) {
+        q.items.splice(i, 1);
+        return;
+      }
+    }
   }
 
   /** The availability check and reservation are synchronous, before any await. */
   reserveCreate(provider: string): string | null {
     if (!this.isCreateAvailable(provider)) return null;
+    const now = Date.now();
     const id = nanoid();
-    this.getCreateReservations(provider).push({ id, timestamp: Date.now() });
+    this.insertByTime(this.getCreateQueue(provider, now), { id, timestamp: now }, now, entry => entry.timestamp);
     return id;
   }
 
   recordPoll(provider: string): void {
-    const w = this.getWindow(this.pollWindows, provider);
-    w.timestamps.push(Date.now());
+    const now = Date.now();
+    const q = this.prunePollWindow(provider, now);
+    this.insertByTime(q, now, now, timestamp => timestamp);
   }
 
   /**
@@ -127,7 +159,8 @@ class RateLimiter {
     const limit = p.meta?.rateLimit?.createPerMinute ?? 0;
     if (limit <= 0) return true;
 
-    return this.getCreateReservations(provider).length < limit;
+    const q = this.getCreateQueue(provider);
+    return (q.items.length - q.head) < limit;
   }
 
   isPollAvailable(provider: string): boolean {
@@ -137,9 +170,8 @@ class RateLimiter {
     const limit = p.meta?.rateLimit?.pollPerMinute ?? 0;
     if (limit <= 0) return true;
 
-    const w = this.getWindow(this.pollWindows, provider);
-    this.pruneWindow(w, 60_000);
-    return w.timestamps.length < limit;
+    const q = this.prunePollWindow(provider);
+    return (q.items.length - q.head) < limit;
   }
 
   getPollStatus(provider: string): RateLimitStatus {
@@ -156,18 +188,22 @@ class RateLimiter {
       ? (p?.meta?.rateLimit?.createPerMinute ?? 0)
       : (p?.meta?.rateLimit?.pollPerMinute ?? 0);
     const windowMs = 60_000;
+    const now = Date.now();
 
-    let timestamps: number[];
+    let count: number;
+    let oldestTimestamp: number | undefined;
     if (type === 'create') {
-      timestamps = this.getCreateReservations(provider).map((entry) => entry.timestamp);
+      const q = this.getCreateQueue(provider, now);
+      count = q.items.length - q.head;
+      oldestTimestamp = count > 0 ? q.items[q.head].timestamp : undefined;
     } else {
-      const w = this.getWindow(this.pollWindows, provider);
-      this.pruneWindow(w, windowMs);
-      timestamps = w.timestamps;
+      const q = this.prunePollWindow(provider, now);
+      count = q.items.length - q.head;
+      oldestTimestamp = count > 0 ? q.items[q.head] : undefined;
     }
 
     const cooldown = type === 'create' ? this.cooldowns.get(provider) : undefined;
-    const inCooldown = cooldown ? Date.now() < cooldown : false;
+    const inCooldown = cooldown ? now < cooldown : false;
     if (cooldown && !inCooldown && type === 'create') {
       this.cooldowns.delete(provider);
       this.cooldownReasons.delete(provider);
@@ -176,16 +212,16 @@ class RateLimiter {
     let nextAvailableAt: string | null = null;
     if (inCooldown && cooldown) {
       nextAvailableAt = new Date(cooldown).toISOString();
-    } else if (limit > 0 && timestamps.length >= limit) {
-      nextAvailableAt = new Date(timestamps[0] + windowMs).toISOString();
+    } else if (limit > 0 && count >= limit && oldestTimestamp !== undefined) {
+      nextAvailableAt = new Date(oldestTimestamp + windowMs).toISOString();
     }
 
     return {
       provider,
       maxPerWindow: limit,
       windowSeconds: 60,
-      currentCount: timestamps.length,
-      available: !inCooldown && (limit <= 0 || timestamps.length < limit),
+      currentCount: count,
+      available: !inCooldown && (limit <= 0 || count < limit),
       nextAvailableAt,
       cooldownReason: inCooldown ? (this.cooldownReasons.get(provider) ?? 'cooldown') : null,
     };

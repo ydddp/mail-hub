@@ -120,6 +120,32 @@ describe('YYDS message read failures', () => {
 });
 
 describe('YYDS account management', () => {
+  it.each([
+    ['DELETE', '/api/yyds/accounts', {}],
+    ['PATCH', '/api/yyds/accounts/status', { enabled: false }],
+    ['PATCH', '/api/yyds/accounts/wildcard', { wildcard: true }],
+  ] as const)('rejects a mixed key list atomically on %s %s', async (method, path, fields) => {
+    insertAccount('keep');
+    const response = await app.request(path, {
+      method, headers: jsonHeaders(), body: JSON.stringify({ ...fields, keys: ['keep', null] }),
+    });
+    expect(response.status).toBe(400);
+    expect(getDb().prepare('SELECT api_key, status, supports_wildcard FROM yyds_accounts').all())
+      .toEqual([{ api_key: 'keep', status: 'active', supports_wildcard: null }]);
+  });
+
+  it.each([
+    ['/api/yyds/accounts/status', { enabled: false }],
+    ['/api/yyds/accounts/wildcard', { wildcard: true }],
+  ] as const)('counts each existing key once on PATCH %s', async (path, fields) => {
+    insertAccount('existing');
+    const response = await app.request(path, {
+      method: 'PATCH', headers: jsonHeaders(), body: JSON.stringify({ ...fields, keys: ['existing', 'missing', 'existing'] }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ updated: 1 });
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -720,6 +746,21 @@ describe('YYDS own-domain (wildcard) keys', () => {
 describe('POST /api/yyds/check', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it.each([{ keys: [null] }, { keys: ['selected-key', 5] }])('rejects malformed selections without contacting upstream or changing pool status ($keys)', async ({ keys }) => {
+    insertKey('selected-key', { status: 'disabled' });
+    insertKey('unselected-key', { status: 'disabled' });
+    const fetchMock = vi.fn(async () => new Response('probe', { status: 400 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const response = await app.request('/api/yyds/check', {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ keys }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getDb().prepare('SELECT status FROM yyds_accounts ORDER BY api_key').all())
+      .toEqual([{ status: 'disabled' }, { status: 'disabled' }]);
   });
 
   it('identifies a failed key check by SHA256 fingerprint while retaining the key only in the admin response', async () => {

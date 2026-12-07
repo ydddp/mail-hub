@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach } from 'vitest';
 import { createTestDatabasePath, assertTestPath } from './helpers/test-storage.js';
 import type Database from 'better-sqlite3';
-import type { RateLimitStatus } from '../src/rate-limiter.js';
 
 process.env.API_SECRET = 'admin-secret';
 // Setup runs before the suite's static imports. Each suite gets a new file,
@@ -11,13 +10,47 @@ process.env.DB_PATH = createTestDatabasePath();
 let initDb: () => Database.Database;
 let getDb: () => Database.Database;
 let registerAllProviders: () => void;
-let rateLimiter: { reset(): void; getCreateStatus(provider: string): RateLimitStatus };
+let registry: { clear(): void };
+let rateLimiter: { reset(): void };
 let resetTokenCache: () => void;
 let resetRenewalAttempts: () => void;
 
+const TABLES = [
+  'batch_job_unknowns',
+  'batch_jobs',
+  'creation_recoveries',
+  'imap_ambiguous_leases',
+  'inboxes',
+  'blocks',
+  'provider_stats',
+  'provider_config',
+  'dispatch_rules',
+  'outlook_accounts',
+  'outlook_oauth_sessions',
+  'outlook_credential_checkpoints',
+  'yyds_accounts',
+  'yyds_domain_cache',
+  'imap_accounts',
+  'icloud_accounts',
+  'icloud_addresses',
+  'icloud_auth_sessions',
+  'settings',
+  'api_keys',
+  'fail_log',
+  'service_stats',
+  'block_rules',
+  'activity_log',
+  'template_providers',
+] as const;
+
+let cachedDb: Database.Database | null = null;
+let deleteStmts: Database.Statement[] = [];
+let totalChangesStmt: Database.Statement | null = null;
+let baselineChanges = -1;
+
 beforeAll(async () => {
   ({ initDb, getDb } = await import('../src/db.js'));
-  ({ registerAllProviders } = await import('../src/providers/index.js'));
+  ({ registerAllProviders, registry } = await import('../src/providers/index.js'));
   ({ rateLimiter } = await import('../src/rate-limiter.js'));
   ({ resetTokenCache } = await import('../src/providers/outlook.js'));
   ({ resetRenewalAttempts } = await import('../src/providers/icloud-pool.js'));
@@ -28,36 +61,22 @@ beforeAll(async () => {
 
 beforeEach(() => {
   const db = getDb();
-  for (const table of [
-    'batch_job_unknowns',
-    'batch_jobs',
-    'creation_recoveries',
-    'imap_ambiguous_leases',
-    'inboxes',
-    'blocks',
-    'provider_stats',
-    'provider_config',
-    'dispatch_rules',
-    'outlook_accounts',
-    'outlook_oauth_sessions',
-    'outlook_credential_checkpoints',
-    'yyds_accounts',
-    'yyds_domain_cache',
-    'imap_accounts',
-    'icloud_accounts',
-    'icloud_addresses',
-    'icloud_auth_sessions',
-    'settings',
-    'api_keys',
-    'fail_log',
-    'service_stats',
-    'block_rules',
-    'activity_log',
-    'template_providers',
-  ]) {
-    db.prepare(`DELETE FROM ${table}`).run();
+  if (db !== cachedDb || !totalChangesStmt) {
+    cachedDb = db;
+    deleteStmts = TABLES.map((table) => db.prepare(`DELETE FROM ${table}`));
+    totalChangesStmt = db.prepare('SELECT total_changes() AS n');
+    baselineChanges = -1;
   }
-  registerAllProviders();
+  // Provider instances can cache remote reads without writing to SQLite.
+  registry.clear();
+  const totalChanges = totalChangesStmt;
+  db.transaction(() => {
+    if ((totalChanges.get() as { n: number }).n !== baselineChanges) {
+      for (const stmt of deleteStmts) stmt.run();
+    }
+    registerAllProviders();
+  })();
+  baselineChanges = (totalChanges.get() as { n: number }).n;
   rateLimiter.reset();
   resetTokenCache();
   resetRenewalAttempts();

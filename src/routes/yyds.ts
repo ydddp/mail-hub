@@ -4,7 +4,7 @@ import { Hono } from 'hono';
 import { allRows, getDb, getRow, getSetting, logActivity } from '../db.js';
 import { requireAdmin, type AdminEnv } from './admin.js';
 import { importDelimited } from '../import-utils.js';
-import { fetchWithTimeout, todayDateString } from '../utils.js';
+import { fetchWithTimeout, isNonBlankStringArray, todayDateString } from '../utils.js';
 import { createLogger } from '../logger.js';
 import { startBatchJob, runSynchronousBatch } from '../batch-jobs.js';
 import { isDomainScopeError } from '../providers/yyds.js';
@@ -41,15 +41,19 @@ yydsRoutes.get('/yyds/accounts', (c) => {
 
 yydsRoutes.delete('/yyds/accounts', async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const keys: string[] = body.keys || [];
-  if (!keys.length) return c.json({ error: 'Missing required field: keys' }, 400);
+  if (!isNonBlankStringArray(body.keys) || body.keys.length === 0) {
+    return c.json({ error: 'keys must be a non-empty array of strings' }, 400);
+  }
+  const keys = body.keys;
 
   const db = getDb();
+  const stmt = db.prepare(`DELETE FROM yyds_accounts WHERE api_key = ?`);
   let deleted = 0;
-  for (const key of keys) {
-    db.prepare(`DELETE FROM yyds_accounts WHERE api_key = ?`).run(key);
-    deleted++;
-  }
+  db.transaction(() => {
+    for (const key of keys) {
+      deleted += stmt.run(key).changes;
+    }
+  })();
   if (deleted > 0) logActivity('amber', `Deleted ${deleted} YYDS Mail keys`);
   return c.json({ deleted, requested: keys.length });
 });
@@ -59,13 +63,17 @@ yydsRoutes.post('/yyds/check', async (c) => {
   const db = getDb();
   const concurrency = Math.max(1, parseInt(getSetting('batch_concurrency', '5'), 10) || 5);
 
+  const requestedKeys: unknown = body.keys === undefined ? [] : body.keys;
+  if (!isNonBlankStringArray(requestedKeys)) {
+    return c.json({ error: 'keys must be an array of non-blank strings' }, 400);
+  }
   let sql = `SELECT api_key FROM yyds_accounts`;
-  if (body.keys?.length) {
-    const placeholders = body.keys.map(() => '?').join(',');
+  if (requestedKeys.length) {
+    const placeholders = requestedKeys.map(() => '?').join(',');
     sql += ` WHERE api_key IN (${placeholders})`;
   }
 
-  const rows = allRows<{ api_key: string }>(db, sql, ...(body.keys ?? []));
+  const rows = allRows<{ api_key: string }>(db, sql, ...requestedKeys);
 
   const processKey = async (row: (typeof rows)[number]) => {
     try {
@@ -96,12 +104,11 @@ yydsRoutes.post('/yyds/check', async (c) => {
       return { key: row.api_key, valid: null };
     }
   };
-  const scope = body.keys?.length ? body.keys : ['*'];
   if (body.background === true) {
     c.header('Cache-Control', 'no-store');
-    return c.json({ job: startBatchJob('yyds-check', scope, rows, concurrency, processKey) }, 202);
+    return c.json({ job: startBatchJob('yyds-check', requestedKeys, rows, concurrency, processKey) }, 202);
   }
-  const { results } = await runSynchronousBatch('yyds-check', scope, rows, concurrency, processKey);
+  const { results } = await runSynchronousBatch('yyds-check', requestedKeys, rows, concurrency, processKey);
 
   const validCount = results.filter((r) => r.valid === true).length;
   const invalidCount = results.filter((r) => r.valid === false).length;
@@ -135,48 +142,57 @@ yydsRoutes.get('/yyds/stats', (c) => {
     `SELECT SUM(CASE WHEN daily_reset_at LIKE ? THEN daily_calls ELSE 0 END) AS daily_used FROM yyds_accounts WHERE status = 'active'`,
     `${todayDateString()}%`,
   ) ?? { daily_used: 0 };
-  const total = row.total || 0;
   const active = row.active || 0;
-  const invalid = row.invalid || 0;
-  const disabled = row.disabled || 0;
-  const totalInboxes = row.total_inboxes || 0;
-  const dailyUsed = daily.daily_used || 0;
-  const dailyQuota = (active || 0) * 20000;
-
   return c.json({
-    total: total || 0,
-    active: active || 0,
-    invalid: invalid || 0,
-    disabled: disabled || 0,
-    totalInboxes: totalInboxes || 0,
-    dailyUsed,
-    dailyQuota,
+    total: row.total || 0,
+    active,
+    invalid: row.invalid || 0,
+    disabled: row.disabled || 0,
+    totalInboxes: row.total_inboxes || 0,
+    dailyUsed: daily.daily_used || 0,
+    dailyQuota: active * 20000,
   });
 });
 
 yydsRoutes.patch('/yyds/accounts/status', async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const keys: string[] = body.keys || [];
+  if (!isNonBlankStringArray(body.keys) || body.keys.length === 0) {
+    return c.json({ error: 'keys must be a non-empty array of strings' }, 400);
+  }
+  const keys = new Set(body.keys);
   const enabled: boolean = body.enabled ?? true;
-  if (!keys.length) return c.json({ error: 'Missing required field: keys' }, 400);
 
   const db = getDb();
-  for (const key of keys) {
-    db.prepare(`UPDATE yyds_accounts SET status = ? WHERE api_key = ?`).run(enabled ? 'active' : 'disabled', key);
-  }
-  logActivity('blue', `${enabled ? 'Enabled' : 'Disabled'} ${keys.length} YYDS keys`);
-  return c.json({ updated: keys.length, enabled });
+  const stmt = db.prepare(`UPDATE yyds_accounts SET status = ? WHERE api_key = ?`);
+  const status = enabled ? 'active' : 'disabled';
+  const updated = db.transaction(() => {
+    let count = 0;
+    for (const key of keys) {
+      count += stmt.run(status, key).changes;
+    }
+    return count;
+  })();
+  logActivity('blue', `${enabled ? 'Enabled' : 'Disabled'} ${updated} YYDS keys`);
+  return c.json({ updated, enabled });
 });
 
 yydsRoutes.patch('/yyds/accounts/wildcard', async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const keys: string[] = body.keys || [];
+  if (!isNonBlankStringArray(body.keys) || body.keys.length === 0) {
+    return c.json({ error: 'keys must be a non-empty array of strings' }, 400);
+  }
+  const keys = new Set(body.keys);
   const wildcard: boolean = body.wildcard ?? false;
-  if (!keys.length) return c.json({ error: 'Missing required field: keys' }, 400);
 
   const db = getDb();
-  for (const key of keys) {
-    db.prepare(`UPDATE yyds_accounts SET supports_wildcard = ? WHERE api_key = ?`).run(wildcard ? 1 : 0, key);
-  }
-  return c.json({ updated: keys.length, wildcard });
+  const stmt = db.prepare(`UPDATE yyds_accounts SET supports_wildcard = ? WHERE api_key = ?`);
+  const flag = wildcard ? 1 : 0;
+  const updated = db.transaction(() => {
+    let count = 0;
+    for (const key of keys) {
+      count += stmt.run(flag, key).changes;
+    }
+    return count;
+  })();
+  return c.json({ updated, wildcard });
 });

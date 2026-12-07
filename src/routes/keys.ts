@@ -14,7 +14,7 @@ keyRoutes.use('/keys/*', requireAdmin);
 
 keyRoutes.post('/keys', async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const name = body.name?.trim();
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
   if (!name) return c.json({ error: 'Missing required field: name' }, 400);
 
   const plainKey = 'mk_' + nanoid(32);
@@ -76,10 +76,16 @@ keyRoutes.patch('/keys/:key', async (c) => {
   // camelCase API field must be renamed to its snake_case column first —
   // otherwise the UPDATE fails with "no such column: dailyLimit".
   const fields: Record<string, unknown> = { ...body };
+  if (body.name !== undefined) {
+    if (typeof body.name !== 'string' || !body.name.trim()) {
+      return c.json({ error: 'name must be a non-empty string' }, 400);
+    }
+    fields.name = body.name.trim();
+  }
   if (body.dailyLimit !== undefined) fields.daily_limit = body.dailyLimit;
 
   const clause = buildSetClause(fields, {
-    name: (v) => (v as string).trim(),
+    name: (v) => v as string,
     active: (v) => (v ? 1 : 0),
     daily_limit: (v) => (v === null || v === '' ? null : Math.max(1, parseInt(v as string, 10) || 0)),
   });

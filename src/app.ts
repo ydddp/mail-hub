@@ -15,10 +15,10 @@ import { icloudRoutes } from './routes/icloud.js';
 import { serviceRoutes } from './routes/services.js';
 import { templateProviderRoutes } from './routes/template-providers.js';
 import { dispatchRoutes } from './routes/dispatch.js';
-import { allRows, DEFAULT_SETTINGS, getDb, getRow, getSetting, logActivity } from './db.js';
+import { allRows, DEFAULT_SETTINGS, getDb, getRow, getSetting } from './db.js';
 import { hashApiKey, secureCompare } from './crypto.js';
 import { requireAdmin, type AdminEnv } from './routes/admin.js';
-import { parseInboxEndTimestamp, parseStoredInbox, releaseInboxResources } from './inbox-lifecycle.js';
+import { parseInboxEndTimestamp, parseStoredInbox, releaseClosedYydsInbox, releaseInboxResources, type StoredInboxRow } from './inbox-lifecycle.js';
 import { checkToken } from './providers/outlook.js';
 import {
   CREDENTIAL_COLUMNS, credentialContext, credentialsCurrent, purgeInvalidCredentialAccount,
@@ -730,7 +730,7 @@ export function createApp(): Hono<AdminEnv> {
         if (raw.length > 0) {
           try {
             const body = JSON.parse(raw);
-            if (typeof body !== 'object' || body === null) {
+            if (typeof body !== 'object' || body === null || Array.isArray(body)) {
               return c.json({ error: 'Request body must be a JSON object' }, 400);
             }
           } catch (error) {
@@ -797,27 +797,28 @@ export async function cleanupExpired(): Promise<void> {
     // 1. Close expired inboxes and release their pool resources immediately,
     //    so Outlook accounts / YYDS slots return to the pool at expiry time
     //    instead of waiting for the history retention purge.
-    const expired = allRows<{ id: string; provider: string; address: string; auth_data: string; api_base: string | null }>(db, `
-      SELECT id, provider, address, auth_data, api_base
-      FROM inboxes
-      WHERE status = 'active' AND expires_at IS NOT NULL AND datetime(expires_at) < datetime('now')
-    `);
-    if (expired.length > 0) {
-      const close = db.prepare(`UPDATE inboxes SET status = 'closed', closed_at = datetime('now') WHERE id = ?`);
-      for (const row of expired) close.run(row.id);
-      for (const row of expired) {
-        try {
-          await releaseInboxResources(parseStoredInbox(row), { deleteExternal: false });
-        } catch (e) {
-          log.error('failed to release inbox resources', { inboxId: row.id, error: e });
-        }
+    const closedRows = db.transaction(() => {
+      const rows = allRows<StoredInboxRow>(db, `
+        UPDATE inboxes SET status = 'closed', closed_at = datetime('now')
+        WHERE status = 'active' AND expires_at IS NOT NULL AND datetime(expires_at) < datetime('now')
+        RETURNING id, provider, address, auth_data, api_base
+      `);
+      for (const row of rows) releaseClosedYydsInbox(db, row);
+      return rows;
+    })();
+    for (const row of closedRows) {
+      try {
+        await releaseInboxResources(parseStoredInbox(row), { deleteExternal: false });
+      } catch (e) {
+        log.error('failed to release inbox resources', { inboxId: row.id, error: e });
       }
-      log.info('closed expired inboxes', { count: expired.length });
+    }
+    if (closedRows.length > 0) {
+      log.info('closed expired inboxes', { count: closedRows.length });
     }
 
-    // 2. Purge old closed inboxes. Releasing again is near-idempotent (YYDS
-    //    inbox_count may double-decrement, it is display-only and floored at 0)
-    //    and catches rows closed before release-at-expiry existed.
+    // 2. Purge old closed inboxes. Replay ownership-guarded releases to catch
+    //    legacy rows closed before release-at-expiry existed.
     const retentionCutoff = Date.now() - retentionInboxDays * 86_400_000;
     let unknownEndCount = 0;
     const rows = allRows<{
@@ -844,22 +845,24 @@ export async function cleanupExpired(): Promise<void> {
     }
 
     let purgedCount = 0;
-    for (const row of rows) {
-      // Resource release awaits provider work. A row changed during that wait
-      // must still be closed and past retention when its deletion is claimed.
-      const current = getRow<{ status: string; closed_at: string | null; expires_at: string | null }>(
-        db, `SELECT status, closed_at, expires_at FROM inboxes WHERE id = ?`, row.id,
-      );
-      if (!current || current.status !== 'closed') continue;
-      const end = parseInboxEndTimestamp(current);
-      if (end === undefined) {
-        unknownEndCount++;
-        continue;
-      }
-      if (end >= retentionCutoff) continue;
-      purgedCount += db.prepare(
-        `DELETE FROM inboxes WHERE id = ? AND status = 'closed' AND closed_at IS ? AND expires_at IS ?`,
-      ).run(row.id, current.closed_at, current.expires_at).changes;
+    if (rows.length > 0) {
+      const selectCurrent = db.prepare(`SELECT status, closed_at, expires_at FROM inboxes WHERE id = ?`);
+      const deleteClosed = db.prepare(`DELETE FROM inboxes WHERE id = ? AND status = 'closed' AND closed_at IS ? AND expires_at IS ?`);
+      db.transaction(() => {
+        for (const row of rows) {
+          // Resource release awaits provider work. A row changed during that wait
+          // must still be closed and past retention when its deletion is claimed.
+          const current = selectCurrent.get(row.id) as { status: string; closed_at: string | null; expires_at: string | null } | undefined;
+          if (!current || current.status !== 'closed') continue;
+          const end = parseInboxEndTimestamp(current);
+          if (end === undefined) {
+            unknownEndCount++;
+            continue;
+          }
+          if (end >= retentionCutoff) continue;
+          purgedCount += deleteClosed.run(row.id, current.closed_at, current.expires_at).changes;
+        }
+      })();
     }
     if (unknownEndCount > 0) {
       log.warn('retained closed inboxes with unknown end timestamp', { count: unknownEndCount });
@@ -868,31 +871,34 @@ export async function cleanupExpired(): Promise<void> {
       log.info('purged expired inboxes', { count: purgedCount });
     }
 
-    // 3. Retention purges run before any network-dependent work so an upstream
-    //    outage can never starve them.
-    db.prepare(`DELETE FROM fail_log WHERE datetime(reported_at) < datetime('now', ?)`).run(`-${retentionFailLogDays} days`);
-    db.prepare(`DELETE FROM activity_log WHERE datetime(created_at) < datetime('now', ?)`).run(`-${retentionActivityDays} days`);
-    // SRP sessions live five minutes; a day of grace keeps failures readable
-    // for post-mortem, after which the rows are pure accumulation.
-    db.prepare(`DELETE FROM icloud_auth_sessions WHERE datetime(expires_at) < datetime('now', '-1 day')`).run();
+    // 3. Retention purges + 4. Orphan reaping in a single WAL transaction.
+    let reapedOutlook = 0;
+    let reapedIcloud = 0;
+    db.transaction(() => {
+      db.prepare(`DELETE FROM fail_log WHERE datetime(reported_at) < datetime('now', ?)`).run(`-${retentionFailLogDays} days`);
+      db.prepare(`DELETE FROM activity_log WHERE datetime(created_at) < datetime('now', ?)`).run(`-${retentionActivityDays} days`);
+      // SRP sessions live five minutes; a day of grace keeps failures readable
+      // for post-mortem, after which the rows are pure accumulation.
+      db.prepare(`DELETE FROM icloud_auth_sessions WHERE datetime(expires_at) < datetime('now', '-1 day')`).run();
 
-    // 4. Free Outlook accounts whose assigned inbox no longer exists (process
-    //    crashed between pool claim and inbox insert, or row purged abnormally).
-    //    The age floor spares an account claimed moments ago whose inbox row is
-    //    about to be written — reaping inside that window hands one account to
-    //    two inboxes. NULL assigned_at is a pre-migration claim of unknowable
-    //    age, which reaps as before.
-    const reaped = db.prepare(
-      `UPDATE outlook_accounts SET assigned_inbox_id = NULL, assigned_at = NULL
-       WHERE assigned_inbox_id IS NOT NULL
-         AND assigned_inbox_id NOT IN (SELECT id FROM inboxes)
-         AND (assigned_at IS NULL OR datetime(assigned_at) < datetime('now', '-10 minutes'))`,
-    ).run();
-    if (reaped.changes > 0) {
-      log.info('released orphaned Outlook assignments', { count: reaped.changes });
+      // 4. Free Outlook accounts whose assigned inbox no longer exists (process
+      //    crashed between pool claim and inbox insert, or row purged abnormally).
+      //    The age floor spares an account claimed moments ago whose inbox row is
+      //    about to be written — reaping inside that window hands one account to
+      //    two inboxes. NULL assigned_at is a pre-migration claim of unknowable
+      //    age, which reaps as before.
+      reapedOutlook = db.prepare(
+        `UPDATE outlook_accounts SET assigned_inbox_id = NULL, assigned_at = NULL
+         WHERE assigned_inbox_id IS NOT NULL
+           AND assigned_inbox_id NOT IN (SELECT id FROM inboxes)
+           AND (assigned_at IS NULL OR datetime(assigned_at) < datetime('now', '-10 minutes'))`,
+      ).run().changes;
+
+      reapedIcloud = reapOrphanedAddresses();
+    })();
+    if (reapedOutlook > 0) {
+      log.info('released orphaned Outlook assignments', { count: reapedOutlook });
     }
-
-    const reapedIcloud = reapOrphanedAddresses();
     if (reapedIcloud > 0) {
       log.info('released orphaned iCloud addresses', { count: reapedIcloud });
     }

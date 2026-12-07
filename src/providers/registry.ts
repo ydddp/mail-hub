@@ -1,4 +1,4 @@
-import { allRows, getDb, getRow } from '../db.js';
+import { allRows, getDb, getRow, prepareCached } from '../db.js';
 import type { BaseProvider, ProviderMeta } from './base.js';
 
 export interface ProviderConfig {
@@ -19,15 +19,19 @@ class ProviderRegistry {
     }
     this.providers.set(name, provider);
     const db = getDb();
-    const existing = db.prepare(`SELECT provider FROM provider_config WHERE provider = ?`).get(name);
+    const existing = prepareCached(db, `SELECT provider FROM provider_config WHERE provider = ?`).get(name);
     if (!existing) {
-      db.prepare(`INSERT INTO provider_config (provider, enabled, priority, auto_dispatch) VALUES (?, 1, 0, ?)`)
+      prepareCached(db, `INSERT INTO provider_config (provider, enabled, priority, auto_dispatch) VALUES (?, 1, 0, ?)`)
         .run(name, provider.meta.tier === 'paid' ? 0 : 1);
     }
   }
 
   unregister(name: string): void {
     this.providers.delete(name);
+  }
+
+  clear(): void {
+    this.providers.clear();
   }
 
   get(name: string): BaseProvider | undefined {

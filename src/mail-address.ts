@@ -6,3 +6,7 @@
 export function foldAsciiCase(value: string): string {
   return value.replace(/[A-Z]/g, (char) => char.toLowerCase());
 }
+
+export function canonicalBlockDomain(domain: string): string {
+  return foldAsciiCase(domain.trim());
+}

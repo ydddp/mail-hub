@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getDb } from '../src/db.js';
+import { getDb, initDb } from '../src/db.js';
 import { OutlookProvider, buildAliasAddress, fetchAccountMailbox, fetchAccountMessage, stripPlusTag } from '../src/providers/outlook.js';
 import { app, authHeaders, jsonHeaders } from './helpers/http.js';
 
@@ -286,6 +286,28 @@ describe('admin account list links alias inboxes back to the account', () => {
     const account = body.accounts.find((a) => a.email === 'lastinbox@outlook.com');
 
     expect(account?.last_inbox_id).toBe('i-last');
+  });
+
+  it('opens a legacy database and lists inbox links even when stored auth JSON is malformed', async () => {
+    insertAccount('legacy@outlook.com');
+    const db = getDb();
+    db.exec('DROP INDEX IF EXISTS idx_inboxes_outlook_account_created');
+    db.prepare("INSERT INTO inboxes (id, provider, address, auth_data) VALUES ('i-legacy', 'outlook', 'legacy@outlook.com', 'old-bad-json')").run();
+    db.close();
+    initDb();
+
+    const response = await app.request('/api/outlook/accounts', { headers: authHeaders() });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ accounts: [{ email: 'legacy@outlook.com', last_inbox_id: 'i-legacy' }] });
+  });
+
+  it('rejects malformed account delete selections before removing any accounts', async () => {
+    insertAccount('keep@outlook.com');
+    const response = await app.request('/api/outlook/accounts', {
+      method: 'DELETE', headers: jsonHeaders(), body: JSON.stringify({ emails: ['keep@outlook.com', null] }),
+    });
+    expect(response.status).toBe(400);
+    expect(getDb().prepare('SELECT email FROM outlook_accounts').all()).toEqual([{ email: 'keep@outlook.com' }]);
   });
 });
 

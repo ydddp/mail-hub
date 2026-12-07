@@ -21,7 +21,7 @@ export default defineConfig({
     },
     setupFiles: ['./tests/setup.ts'],
     include: ['tests/**/*.test.ts'],
-    fileParallelism: false,
+    fileParallelism: true,
     isolate: true,
     reporters: ['default', new TestStorageReporter(testRoot)],
   },

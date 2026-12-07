@@ -1,7 +1,7 @@
 import { ProxyAgent, fetch as undiciFetch, type Dispatcher } from 'undici';
 import { getSetting } from './db.js';
 import { config } from './config.js';
-import { errorCode } from './errors.js';
+import { isNetworkError } from './errors.js';
 import { abortable, budgetSignal, currentReadBudget, readDelay } from './read-budget.js';
 import { classifyTransportFailure, httpTraces, setHttpPhase, type HttpOperation, type HttpTrace } from './http-diagnostics.js';
 import { createLogger } from './logger.js';
@@ -56,14 +56,13 @@ function getProxyDispatcher(failed?: AgentLease): AgentLease | undefined {
   return cachedDispatcher;
 }
 
-function isNetworkError(e: unknown): boolean {
-  if (e instanceof TypeError) return true;
-  if (e && typeof e === 'object') {
-    const code = errorCode(e);
-    if (code && /^(ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET|UND_ERR_HEADERS_TIMEOUT)$/.test(code)) return true;
-    if (e instanceof DOMException && e.name === 'TimeoutError') return true;
-  }
-  return false;
+export function parseClampedInt(value: unknown, fallback: number, min: number, max: number): number {
+  const n = parseInt(String(value ?? ''), 10);
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+}
+
+export function isNonBlankStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry: unknown) => typeof entry === 'string' && entry.trim() !== '');
 }
 
 export async function runConcurrent<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {

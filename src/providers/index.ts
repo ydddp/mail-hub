@@ -12,17 +12,19 @@ import { TemplateProvider, type TemplateProviderConfig } from './template-provid
 import { BUILTIN_TEMPLATES } from './builtin-templates.js';
 
 export function registerAllProviders(): void {
-  seedBuiltinTemplates();
+  getDb().transaction(() => {
+    seedBuiltinTemplates();
 
-  registry.register(new ImapProvider());
-  registry.register(new OutlookProvider());
-  registry.register(new YydsProvider());
-  registry.register(new IcloudProvider());
+    registry.register(new ImapProvider());
+    registry.register(new OutlookProvider());
+    registry.register(new YydsProvider());
+    registry.register(new IcloudProvider());
 
-  registerTemplateProviders();
+    registerTemplateProviders();
 
-  // Needs trustLevel from the registered providers, so it cannot live in initDb().
-  seedDispatchRulesFromPriority();
+    // Needs trustLevel from the registered providers, so it cannot live in initDb().
+    seedDispatchRulesFromPriority();
+  })();
 }
 
 function seedBuiltinTemplates(): void {
