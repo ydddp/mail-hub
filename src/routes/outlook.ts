@@ -373,7 +373,13 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-type OAuthExchangeResult = { ok: boolean; message: string; status: string };
+type OAuthExchangeResult = {
+  ok: boolean;
+  message: string;
+  status: string;
+  passwordUpdated?: boolean;
+  validation?: 'valid' | 'deferred' | 'invalid';
+};
 
 function inactiveOAuthResult(session: OAuthSessionRow): OAuthExchangeResult {
   const current = getRow<{ status: string }>(getDb(), 'SELECT status FROM outlook_oauth_sessions WHERE id = ?', session.id);
@@ -384,8 +390,10 @@ function inactiveOAuthResult(session: OAuthSessionRow): OAuthExchangeResult {
   };
 }
 
-async function completeOAuthCodeExchange(session: OAuthSessionRow, code: string): Promise<OAuthExchangeResult> {
-  if (session.status === 'completed') return { ok: true, message: 'Refresh token saved', status: 'completed' };
+async function completeOAuthCodeExchange(session: OAuthSessionRow, code: string, newPassword?: string): Promise<OAuthExchangeResult> {
+  if (session.status === 'completed') {
+    return { ok: true, message: 'Refresh token saved', status: 'completed', passwordUpdated: false };
+  }
   // Both callbacks must win this pending -> exchanging CAS. Failed codes are
   // never consumed again; error callbacks/reports cannot take this lock.
   if (!transitionOAuthSession(session, 'pending', 'exchanging', '')) return inactiveOAuthResult(session);
@@ -409,16 +417,43 @@ async function completeOAuthCodeExchange(session: OAuthSessionRow, code: string)
     const message = invalid ? 'Refresh token saved, but token validation failed'
       : deferredValidation ? 'Refresh token saved (validation deferred: upstream unreachable)' : 'Refresh token saved';
     const nextStatus = invalid ? 'failed' : 'completed';
+    const setParts = [
+      'client_id = ?',
+      'refresh_token = ?',
+      'token_status = ?',
+      'oauth_last_error = ?',
+      "token_renewed_at = datetime('now')",
+      `last_checked_at = ${deferredValidation ? 'NULL' : "datetime('now')"}`,
+    ];
+    const values: Array<string | null> = [
+      session.client_id,
+      exchanged.refresh_token,
+      invalid ? 'pending_oauth' : deferredValidation ? '' : 'valid',
+      invalid ? message : null,
+    ];
+    if (deferredValidation) {
+      setParts.push("api_type = ''");
+    } else if (!invalid) {
+      setParts.push("api_type = CASE WHEN ? != '' THEN ? ELSE api_type END");
+      values.push(checked.apiType || '', checked.apiType || '');
+    }
+    const passwordUpdated = Boolean(newPassword);
+    if (newPassword) {
+      setParts.push('password = ?');
+      values.push(newPassword);
+    }
     const committed = transitionOAuthSession(session, 'exchanging', nextStatus, invalid ? message : '', {
-      set: `client_id = ?, refresh_token = ?, token_status = ?, oauth_last_error = ?,
-            token_renewed_at = datetime('now'),
-            last_checked_at = ${deferredValidation ? 'NULL' : "datetime('now')"}
-            ${invalid || deferredValidation ? '' : ", api_type = CASE WHEN ? != '' THEN ? ELSE api_type END"}`,
-      values: [session.client_id, exchanged.refresh_token, invalid ? 'pending_oauth' : deferredValidation ? '' : 'valid', invalid ? message : null,
-        ...(invalid || deferredValidation ? [] : [checked.apiType || '', checked.apiType || ''])],
+      set: setParts.join(', '),
+      values,
     });
     if (!committed) return inactiveOAuthResult(session);
-    return { ok: !invalid, message, status: nextStatus };
+    return {
+      ok: !invalid,
+      message,
+      status: nextStatus,
+      passwordUpdated,
+      validation: invalid ? 'invalid' : deferredValidation ? 'deferred' : 'valid',
+    };
   } catch (err) {
     const message = 'OAuth exchange could not be completed';
     if (!failCurrentOAuthSession(session, 'exchanging', message)) return inactiveOAuthResult(session);
@@ -562,13 +597,40 @@ outlookRoutes.post('/outlook/oauth/code', async (c) => {
   if (!code) return c.json({ error: 'Missing required field: code' }, 400);
   if (!state) return c.json({ error: 'Missing required field: state' }, 400);
 
+  let newPassword: string | undefined;
+  if (body.newPassword !== undefined && body.newPassword !== null && body.newPassword !== '') {
+    if (typeof body.newPassword !== 'string') {
+      return c.json({ error: 'newPassword must be a string' }, 400);
+    }
+    if (body.newPassword.trim() === '') {
+      return c.json({ error: 'newPassword cannot be blank' }, 400);
+    }
+    newPassword = body.newPassword;
+  }
+
   const session = getOAuthSessionByState(state);
   if (!session) return c.json({ error: 'Invalid or expired OAuth state' }, 400);
   if (sessionId && session.id !== sessionId) return c.json({ error: 'OAuth session does not match state' }, 400);
 
-  const result = await completeOAuthCodeExchange(session, code);
-  if (!result.ok) return c.json({ error: result.message, sessionId: session.id, status: result.status }, 400);
-  return c.json({ ok: true, sessionId: session.id, email: session.email, preset: session.preset, status: 'completed' });
+  const result = await completeOAuthCodeExchange(session, code, newPassword);
+  if (!result.ok) {
+    return c.json({
+      error: result.message,
+      sessionId: session.id,
+      status: result.status,
+      ...(result.passwordUpdated ? { passwordUpdated: true } : {}),
+    }, 400);
+  }
+  return c.json({
+    ok: true,
+    sessionId: session.id,
+    email: session.email,
+    preset: session.preset,
+    status: 'completed',
+    message: result.message,
+    passwordUpdated: Boolean(result.passwordUpdated),
+    ...(result.validation ? { validation: result.validation } : {}),
+  });
 });
 
 outlookRoutes.get('/outlook/oauth/status/:sessionId', (c) => {

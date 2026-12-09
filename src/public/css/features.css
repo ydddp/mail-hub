@@ -202,10 +202,26 @@
 
 /* ─── Outlook authorisation pane ─── */
 .oauth-manual-hint{margin:6px 0 12px}
+.oauth-manual-form{display:flex;flex-direction:column;gap:8px}
 .oauth-advanced{margin-top:12px}
 .oauth-advanced summary{cursor:pointer;user-select:none}
 .oauth-advanced > .form-row{margin-top:12px;padding:0}
 .oauth-advanced-actions{display:flex;align-items:center;gap:10px;margin-top:8px}
+.oauth-modal{display:flex;flex-direction:column;gap:14px;margin-bottom:16px}
+.oauth-modal input{margin-bottom:0}
+.oauth-account-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 12px;background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius-sm)}
+.oauth-account-email{font-family:var(--font-mono);font-size:var(--text-base);color:var(--text);word-break:break-all}
+.oauth-account-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.oauth-proxy-note{padding:8px 12px;border-radius:var(--radius-sm);background:var(--amber-dim);color:var(--amber);font-size:var(--text-sm);line-height:1.5}
+.oauth-step{display:flex;flex-direction:column;gap:6px}
+.oauth-step-title{font-size:var(--text-sm);font-weight:var(--fw-semibold);color:var(--text2)}
+.oauth-steps-list{margin:0;padding-left:18px;font-size:var(--text-sm);color:var(--text3);line-height:1.6}
+.oauth-url-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.oauth-url-row input{flex:1;min-width:180px}
+.oauth-pw-row{display:flex;align-items:center;gap:6px}
+.oauth-pw-row input{flex:1;min-width:0}
+.oauth-feedback{font-size:var(--text-sm);line-height:1.5;min-height:0}
+.oauth-feedback:empty{display:none}
 
 /* ─── Batch progress (Outlook, YYDS) ─── */
 .mh-x-batch-text{overflow-wrap:anywhere}

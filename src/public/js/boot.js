@@ -24,7 +24,7 @@ import { addIcloudAccount, applyIcloudHostPreset, deleteIcloudAccount, generateI
 import { addImapAccount, deleteImapAccount, deleteImapSelected, loadImapAccounts, testImapAccount, toggleAllImap } from './views/imap.js';
 import { batchCloseInbox, batchReportInbox, closeInbox, createInbox, doClose, exitInboxDetail, fitMsgFrame, getCode, invalidateCodeView, loadEarlierMailbox, loadInboxes, readMailboxMessage, readMessage, reportInbox, resetCodeSession, toggleAllInbox, viewInbox, viewMailbox } from './views/inboxes.js';
 import { copyKeySecret, createKey, deleteKey, doDeleteKey, setKeyQuota, toggleKey, toggleKeySecret } from './views/keys.js';
-import { batchCheckOutlook, batchDeleteOutlook, batchRenewOutlook, checkSingleOl, copyOutlookOauthPassword, deleteOlAccount, doBatchDeleteOl, doDeleteOl, filterOlAccounts, importOutlook, loadOutlook, loadOutlookAccounts, placeOutlookOauthPanel, renewSingleOl, saveOlSettings, startOutlookOauth, submitOutlookOauthFinalUrl, toggleAllOl } from './views/outlook.js';
+import { batchCheckOutlook, batchDeleteOutlook, batchRenewOutlook, checkSingleOl, closeOutlookOauthDialog, copyOutlookOauthPassword, copyOutlookOauthUrl, deleteOlAccount, doBatchDeleteOl, doDeleteOl, filterOlAccounts, importOutlook, loadOutlook, loadOutlookAccounts, placeOutlookOauthPanel, refreshOutlookOauthLink, renewSingleOl, saveOlSettings, startOutlookOauth, submitOutlookOauthFinalUrl, submitOutlookOauthModal, toggleAllOl, toggleOutlookNewPassword } from './views/outlook.js';
 import { addSvcRule, moveDispatch, moveSvcRule, removeSvcRule, resetDispatchOrder, runDispatchPreview, saveDispatchOrder, saveServiceDispatch, setAutoDispatch, setServiceDispatchMode, setSvcRuleOthers, showDomains, showProviderDetail, toggleProvider } from './views/providers.js';
 import { closeServiceDetail, filterServices, loadServiceDetail } from './views/services.js';
 import { checkForUpdates, deleteBackup, resetProxyUrl, saveSettings, triggerBackup, updateProxySource } from './views/settings.js';
@@ -40,8 +40,8 @@ actions({
   _changePageSize, _goPage, addBlock, addBlockRule, addIcloudAccount, addImapAccount, addSvcRule,
   answerConfirm, applyIcloudHostPreset, applyTplPreset, batchCheckOutlook, batchCheckYyds, retryOutlookUnknown,
   batchCloseInbox, batchDeleteOutlook, batchDeleteYyds, batchRenewOutlook, batchReportInbox,
-  checkForUpdates, checkSingleOl, checkSingleYd, clickById, closeInbox, closeServiceDetail,
-  copyGmailAliases, copyKeySecret, copyLlmsUrl, copyOutlookOauthPassword, copyText, createInbox,
+  checkForUpdates, checkSingleOl, checkSingleYd, clickById, closeInbox, closeOutlookOauthDialog, closeServiceDetail,
+  copyGmailAliases, copyKeySecret, copyLlmsUrl, copyOutlookOauthPassword, copyOutlookOauthUrl, copyText, createInbox,
   createKey, deleteBackup, deleteBlock, deleteIcloudAccount, deleteImapAccount, deleteImapSelected,
   deleteKey, deleteOlAccount, deleteRule, deleteTpl, deleteYdAccount, doBatchDeleteOl,
   doBatchDeleteYd, doClose, doDeleteBlock, doDeleteKey, doDeleteOl, doDeleteYd, doLogin, doLogout,
@@ -51,17 +51,17 @@ actions({
   loadEarlierMailbox, loadDocsMarkup, loadIcloudAccounts, loadIcloudAddresses, loadImapAccounts, loadInboxes,
   loadOutlook, loadOutlookAccounts, loadServiceDetail, loadYyds, moveDispatch, moveSvcRule,
   openConfigTab, readIcloudMessage, readMailboxMessage, readMessage, refreshCurrentView,
-  refreshIcloudCookies, removeSvcRule, renderGmailAliases, renderIcloudAccounts,
+  refreshIcloudCookies, refreshOutlookOauthLink, removeSvcRule, renderGmailAliases, renderIcloudAccounts,
   renderIcloudAddresses, renewSingleOl, reportInbox, resetDispatchOrder, resetProxyUrl,
   retireIcloudAddress, runDispatchPreview, runMenuItem, saveDispatchOrder, saveIcloudPoolSettings,
   saveOlSettings, saveServiceDispatch, saveSettings, saveTplProvider, scopeSwitch, scrollDoc,
   selectConfigTab, selectText, setAutoDispatch, setKeyQuota, setServiceDispatchMode,
   setSvcRuleOthers, showDomains, showProviderDetail, showTplEditor, srpAnswer, srpAnswerFrom,
-  srpIcloudLogin, srpSendSms, startOutlookOauth, submitOutlookOauthFinalUrl, suggestIcloudImapHost,
+  srpIcloudLogin, srpSendSms, startOutlookOauth, submitOutlookOauthFinalUrl, submitOutlookOauthModal, suggestIcloudImapHost,
   switchAndCode, switchAndView, switchAndViewMailbox, syncFormToJson, syncJsonToForm,
   testIcloudAccount, testImapAccount, testTpl, testTplProvider, toggleAllImap, toggleAllInbox,
   toggleAllOl, toggleAllYd, toggleFoldPanel, toggleGmailRule, toggleKey, toggleKeySecret,
-  toggleLang, toggleParentOpen, toggleProvider, toggleRowMenu, toggleRule, toggleTheme, toggleTpl,
+  toggleLang, toggleOutlookNewPassword, toggleParentOpen, toggleProvider, toggleRowMenu, toggleRule, toggleTheme, toggleTpl,
   toggleYdStatus, toggleYdWildcard, triggerBackup, updateProxySource, viewIcloudMailbox, viewInbox,
   viewMailbox
 });

@@ -4,12 +4,12 @@ import { initConfigCard, selectConfigTab } from '../components/config-card.js';
 import { _syncAllCheckRows } from '../components/drag-select.js';
 import { foldBody } from '../components/fold.js';
 import { _pageState, paginateTable } from '../components/pagination.js';
-import { on } from '../core/actions.js';
+import { EL, on } from '../core/actions.js';
 import { api, beginPoolJob, restorePoolJob } from '../core/api.js';
 import { hideDialog, showDialog } from '../core/dialog.js';
 import { t } from '../core/i18n.js';
 import { setCount, staggerRows } from '../core/motion.js';
-import { esc, escAttr, fmtTime, iconBtn, renderEmpty, renderLoadError, renderLoading, sleep, toast } from '../core/util.js';
+import { clickById, esc, escAttr, fmtTime, iconBtn, iconSvg, renderEmpty, renderLoadError, renderLoading, selectText, setTone, toast } from '../core/util.js';
 /**
  * Outlook keeps its low-frequency forms in one folded card:
  * the account list is what the view is for, so it has to be on screen first.
@@ -82,15 +82,18 @@ async function loadOutlookStats() {
     const s = await api('/outlook/stats');
     // An unknown count shows a dash, never 0.
     const toNumber = (v) => v != null && Number.isFinite(Number(v)) ? Number(v) : null;
+    const invalid = toNumber(s.invalidToken ?? s.invalid_token);
     const pending = toNumber(s.pendingOAuth ?? s.pending_oauth);
     const noToken = toNumber(s.noToken ?? s.no_token);
     setCount(document.getElementById('ol-total'), toNumber(s.total));
     setCount(document.getElementById('ol-available'), toNumber(s.available));
     setCount(document.getElementById('ol-assigned'), toNumber(s.assigned));
     setCount(document.getElementById('ol-valid'), toNumber(s.validToken ?? s.valid ?? s.valid_tokens));
+    setCount(document.getElementById('ol-invalid'), invalid);
     setCount(document.getElementById('ol-pending-oauth'), pending);
     setCount(document.getElementById('ol-no-token'), noToken);
     // Only counts that need a hand take a colour.
+    document.getElementById('ol-stat-invalid').classList.toggle('is-bad', invalid > 0);
     document.getElementById('ol-stat-pending').classList.toggle('is-warn', pending > 0);
     document.getElementById('ol-stat-notoken').classList.toggle('is-warn', noToken > 0);
     const tag = document.getElementById('outlook-status');
@@ -110,20 +113,24 @@ function renderOlTable(rows) {
     const status = (a.token_status || '').toString().toLowerCase();
     const isNoToken = status === 'no_token' || status === 'notoken';
     const isPendingOauth = status === 'pending_oauth' || status === 'pending';
+    const isInvalid = status === 'invalid';
     const needsAuth = isNoToken || isPendingOauth;
-    const unusable = needsAuth || status === 'invalid';
+    const unusable = needsAuth || isInvalid;
     // The token column carries the row's only badge, and
     // only states that need a hand are coloured — a healthy pool reads grey.
-    const tone = status === 'invalid' ? 'badge-bad' : needsAuth ? 'badge-warn' : '';
+    const tone = isInvalid ? 'badge-bad' : needsAuth ? 'badge-warn' : '';
     const assigned = a.assigned_inbox_id ? t('outlook.assigned') : unusable ? t('outlook.unavailable') : t('outlook.free');
     const assignedClass = a.assigned_inbox_id ? '' : unusable ? 'text-3' : 'text-2';
     const typeLabel = a.account_type === 'long' ? t('outlook.long') : t('outlook.short');
     const actions = needsAuth
       ? [iconBtn('copy', t('outlook.copy_password'), on('click', 'copyOutlookOauthPassword', a.email)),
-         iconBtn('check', t('outlook.complete_oauth'), on('click', 'startOutlookOauth', a.email))]
-      : [iconBtn('inbox', t('mailbox.open'), on('click', 'switchAndViewMailbox', a.email)),
-         iconBtn('search', t('outlook.check'), on('click', 'checkSingleOl', a.email)),
-         iconBtn('refresh', t('outlook.renew'), on('click', 'renewSingleOl', a.email))];
+         iconBtn('key', t('outlook.complete_oauth'), on('click', 'startOutlookOauth', a.email))]
+      : isInvalid
+        ? [iconBtn('search', t('outlook.check'), on('click', 'checkSingleOl', a.email)),
+           iconBtn('key', t('outlook.reauth'), on('click', 'startOutlookOauth', a.email))]
+        : [iconBtn('inbox', t('mailbox.open'), on('click', 'switchAndViewMailbox', a.email)),
+           iconBtn('search', t('outlook.check'), on('click', 'checkSingleOl', a.email)),
+           iconBtn('refresh', t('outlook.renew'), on('click', 'renewSingleOl', a.email))];
     // Delete asks for confirmation before it acts, so it sits in the row with
     // the rest; an assigned account cannot be deleted and keeps the slot empty.
     const del = a.assigned_inbox_id
@@ -154,64 +161,169 @@ function getOutlookOauthStatusText(status) {
   return t('outlook.status_unchecked');
 }
 
-function isOutlookOauthCompleted(status) {
-  const s = (status || '').toLowerCase();
-  return !['pending', 'pending_oauth', 'in_progress', 'starting', 'started', 'processing', 'exchanging', 'validating'].includes(s);
+const OAUTH_CACHE_TTL_MS = 25 * 60 * 1000;
+const _oauthSessions = new Map();
+
+function getCachedOauthSession(email) {
+  const entry = _oauthSessions.get(email);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    _oauthSessions.delete(email);
+    return null;
+  }
+  return entry;
 }
 
-function isOutlookOauthSuccess(status) {
-  const s = (status || '').toLowerCase();
-  return ['completed', 'success', 'valid', 'ok', 'finished'].includes(s);
+function setOauthFeedback(message, tone = 'bad') {
+  const el = document.getElementById('ol-reauth-feedback');
+  if (!el) return;
+  el.textContent = message || '';
+  if (message) setTone(el, tone);
 }
 
-async function startOutlookOauth(email) {
-  toast(t('op.oauth_starting'));
-  let session;
-  let popup;
+function parseOauthFinalUrlParams(rawUrl) {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  const code = url.searchParams.get('code') || '';
+  const state = url.searchParams.get('state') || '';
+  if (!code || !state) return null;
+  return { code, state };
+}
+
+function formatOauthSuccessToast(data) {
+  if (data?.validation === 'deferred') {
+    return data.passwordUpdated ? t('op.oauth_completed_deferred_pw') : t('op.oauth_completed_deferred');
+  }
+  return data?.passwordUpdated ? t('op.oauth_completed_with_pw') : t('op.oauth_completed');
+}
+
+function renderOutlookOauthDialog(entry, preserved = {}) {
+  const title = esc(entry.isReauth ? t('outlook.reauth_title') : t('outlook.complete_oauth'));
+  const proxyBanner = entry.serverProxyConfigured
+    ? `<div class="oauth-proxy-note">${esc(t('outlook.reauth_proxy_hint'))}</div>`
+    : '';
+  const bodyHtml = `<div class="oauth-modal">
+    <div class="oauth-account-bar">
+      <span class="oauth-account-email">${esc(entry.email)}</span>
+      <div class="oauth-account-tools">
+        <button type="button" class="btn btn-sm"${on('click', 'copyOutlookOauthPassword', entry.email, entry.sessionId)}>${esc(t('outlook.copy_password'))}</button>
+        <button type="button" class="btn btn-sm"${on('click', 'refreshOutlookOauthLink', entry.email)}>${esc(t('outlook.reauth_regen_link'))}</button>
+      </div>
+    </div>
+    ${proxyBanner}
+    <div class="oauth-step">
+      <div class="oauth-step-title">${esc(t('outlook.reauth_step1'))}</div>
+      <div class="oauth-url-row">
+        <input id="ol-reauth-url" class="mono" type="text" readonly value="${escAttr(entry.authorizeUrl)}"${on('click', 'selectText', EL)}>
+        <button type="button" class="btn btn-sm" data-no-loading${on('click', 'copyOutlookOauthUrl', entry.email)}>${esc(t('outlook.reauth_copy_url'))}</button>
+        <a class="btn btn-sm" href="${escAttr(entry.authorizeUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('outlook.reauth_open_tab'))}</a>
+      </div>
+      <ol class="oauth-steps-list">
+        <li>${esc(t('outlook.reauth_guide_1'))}</li>
+        <li>${esc(t('outlook.reauth_guide_2'))}</li>
+        <li>${esc(t('outlook.reauth_guide_3'))}</li>
+      </ol>
+    </div>
+    <div class="oauth-step">
+      <label class="oauth-step-title" for="ol-reauth-final-url">${esc(t('outlook.reauth_step2'))}</label>
+      <input id="ol-reauth-final-url" class="mono" type="text" value="${escAttr(preserved.finalUrl || '')}" placeholder="${escAttr(t('outlook.oauth_final_url_ph'))}"${on('keydown:Enter', 'clickById', 'ol-reauth-submit')}>
+    </div>
+    <div class="oauth-step">
+      <label class="oauth-step-title" for="ol-reauth-new-password">${esc(t('outlook.reauth_step3'))}</label>
+      <div class="oauth-pw-row">
+        <input id="ol-reauth-new-password" type="password" autocomplete="new-password" value="${escAttr(preserved.newPassword || '')}" placeholder="${escAttr(t('outlook.oauth_new_password_ph'))}"${on('keydown:Enter', 'clickById', 'ol-reauth-submit')}>
+        <button type="button" class="btn btn-sm btn-icon" data-no-loading title="${escAttr(t('outlook.show_password'))}" aria-label="${escAttr(t('outlook.show_password'))}"${on('click', 'toggleOutlookNewPassword', EL)}>${iconSvg('eye')}</button>
+      </div>
+      <p class="form-hint flush">${esc(t('outlook.reauth_password_hint'))}</p>
+    </div>
+    <div id="ol-reauth-feedback" class="oauth-feedback" role="alert"></div>
+  </div>`;
+  const actionsHtml = `
+    <button type="button" class="btn" data-no-loading${on('click', 'closeOutlookOauthDialog')}>${esc(t('common.cancel'))}</button>
+    <button type="button" id="ol-reauth-submit" class="btn btn-primary"${on('click', 'submitOutlookOauthModal', entry.email, entry.sessionId)}>${esc(t('outlook.reauth_submit'))}</button>
+  `;
+  showDialog(title, bodyHtml, actionsHtml);
+}
+
+async function startOutlookOauth(email, forceNew = false, preserved = {}) {
   try {
     if (!email) throw new Error(t('validate.paste_account'));
-    const data = await api('/outlook/oauth/start', { method: 'POST', body: JSON.stringify({ email, preset: 'thunderbird' }) });
-    session = data?.sessionId;
-    if (!session || !data.authorizeUrl) throw new Error(t('op.oauth_bad_start'));
-    await copyOutlookOauthPassword(email, session, { silent: true }).catch(() => toast(t('op.oauth_password_copy_hint'), 'error'));
-    if (data.serverProxyConfigured) {
-      await navigator.clipboard.writeText(data.authorizeUrl);
-      toast(t('op.oauth_proxy_link_copied'), 'success');
+    const account = _allOlAccounts.find(a => a.email === email);
+    if (account?.assigned_inbox_id) {
+      toast(t('outlook.reauth_assigned_blocked', { id: account.assigned_inbox_id }), 'error');
       return;
     }
-    popup = window.open(data.authorizeUrl, 'mailhub_outlook_oauth', 'width=560,height=760');
-    if (!popup || popup.closed || typeof popup.closed === 'undefined') {
-      throw new Error(t('op.oauth_popup_blocked'));
+    const isReauth = (account?.token_status || '').toLowerCase() === 'invalid';
+    if (!forceNew) {
+      const cached = getCachedOauthSession(email);
+      if (cached) {
+        renderOutlookOauthDialog(cached, preserved);
+        return;
+      }
     }
-    toast(t('op.oauth_waiting'));
-    const pollTimeout = 120000;
-    const pollStart = Date.now();
-    const pollStep = 2000;
-    while (true) {
-      if (Date.now() - pollStart > pollTimeout) {
-        throw new Error(t('op.oauth_timeout'));
-      }
-      const statusData = await api(`/outlook/oauth/status/${encodeURIComponent(session)}`);
-      const status = (statusData.status || '').toLowerCase();
-      if (isOutlookOauthCompleted(status)) {
-        if (isOutlookOauthSuccess(status)) {
-          toast(t('op.oauth_completed'), 'success');
-        } else {
-          toast(t('op.oauth_failed', { reason: statusData.error || status || t('outlook.status_invalid') }), 'error');
-        }
-        break;
-      }
-      if (popup.closed) {
-        throw new Error(t('op.oauth_cancelled'));
-      }
-      await sleep(pollStep);
+    toast(t('op.oauth_starting'));
+    const data = await api('/outlook/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify({ email, preset: 'thunderbird' }),
+    });
+    if (!data?.sessionId || typeof data.authorizeUrl !== 'string' || !/^https:\/\//i.test(data.authorizeUrl)) {
+      throw new Error(t('op.oauth_bad_start'));
     }
+    const entry = {
+      email,
+      sessionId: data.sessionId,
+      authorizeUrl: data.authorizeUrl,
+      serverProxyConfigured: Boolean(data.serverProxyConfigured),
+      isReauth,
+      expiresAt: Date.now() + OAUTH_CACHE_TTL_MS,
+    };
+    _oauthSessions.set(email, entry);
+    renderOutlookOauthDialog(entry, preserved);
+    void Promise.all([loadOutlookStats(), loadOutlookAccounts()]);
   } catch (e) {
     toast(e.message || t('op.oauth_flow_failed'), 'error');
-  } finally {
-    if (popup && !popup.closed) popup.close();
-    loadOutlook();
   }
+}
+
+async function copyOutlookOauthUrl(email) {
+  const entry = getCachedOauthSession(email);
+  const url = entry?.authorizeUrl || document.getElementById('ol-reauth-url')?.value || '';
+  if (!url) return toast(t('op.oauth_bad_start'), 'error');
+  try {
+    await navigator.clipboard.writeText(url);
+    toast(t('outlook.reauth_url_copied'), 'success');
+  } catch {
+    toast(t('validate.copy_failed'), 'error');
+  }
+}
+
+async function refreshOutlookOauthLink(email) {
+  const newPassword = document.getElementById('ol-reauth-new-password')?.value || '';
+  await startOutlookOauth(email, true, { newPassword });
+  if (getCachedOauthSession(email)) {
+    toast(t('outlook.reauth_link_regenerated'), 'success');
+  }
+}
+
+function toggleOutlookNewPassword(btn) {
+  const input = document.getElementById('ol-reauth-new-password');
+  if (!input || !btn) return false;
+  const showing = input.type === 'text';
+  input.type = showing ? 'password' : 'text';
+  const label = showing ? t('outlook.show_password') : t('outlook.hide_password');
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+  btn.innerHTML = iconSvg(showing ? 'eye' : 'eye-off');
+  return false;
+}
+
+function closeOutlookOauthDialog() {
+  hideDialog();
+  return false;
 }
 
 async function copyOutlookOauthPassword(email, sessionId = '', opts = {}) {
@@ -227,15 +339,60 @@ async function copyOutlookOauthPassword(email, sessionId = '', opts = {}) {
   }
 }
 
+async function submitOutlookOauthModal(email, sessionId) {
+  const finalUrl = (document.getElementById('ol-reauth-final-url')?.value || '').trim();
+  const newPassword = document.getElementById('ol-reauth-new-password')?.value || '';
+  setOauthFeedback('');
+  if (!finalUrl) {
+    setOauthFeedback(t('validate.no_content'));
+    return;
+  }
+  if (!parseOauthFinalUrlParams(finalUrl)) {
+    setOauthFeedback(t('outlook.reauth_invalid_url'));
+    return;
+  }
+  if (newPassword && !newPassword.trim()) {
+    setOauthFeedback(t('outlook.reauth_blank_password'));
+    return;
+  }
+  try {
+    const payload = { sessionId, finalUrl };
+    if (newPassword) payload.newPassword = newPassword;
+    const data = await api('/outlook/oauth/code', { method: 'POST', body: JSON.stringify(payload) });
+    _oauthSessions.delete(email);
+    hideDialog();
+    toast(formatOauthSuccessToast(data), 'success');
+    addActivity('green', `${esc(t('activity.reauth_outlook'))} <span class="activity-hl">${esc(email)}</span>`, true);
+    await Promise.all([loadOutlookStats(), loadOutlookAccounts()]);
+  } catch (e) {
+    const msg = e.message || t('op.oauth_submit_failed');
+    const shouldRegen = e.status === 'failed' || /expired|not pending|does not match|state|exchange failed|validation failed/i.test(msg);
+    if (shouldRegen) {
+      _oauthSessions.delete(email);
+      setOauthFeedback(`${msg} ${t('outlook.reauth_retry_hint')}`);
+    } else {
+      setOauthFeedback(msg);
+    }
+  }
+}
+
 async function submitOutlookOauthFinalUrl() {
   const input = document.getElementById('ol-oauth-final-url');
+  const pwInput = document.getElementById('ol-oauth-new-password');
   const finalUrl = input?.value.trim();
+  const newPassword = pwInput?.value || '';
   if (!finalUrl) return toast(t('validate.no_content'), 'error');
+  if (newPassword && !newPassword.trim()) return toast(t('outlook.reauth_blank_password'), 'error');
   try {
     toast(t('op.oauth_code_submitting'));
-    await api('/outlook/oauth/code', { method: 'POST', body: JSON.stringify({ finalUrl }) });
+    const payload = { finalUrl };
+    if (newPassword) payload.newPassword = newPassword;
+    const data = await api('/outlook/oauth/code', { method: 'POST', body: JSON.stringify(payload) });
     if (input) input.value = '';
-    toast(t('op.oauth_completed'), 'success');
+    if (pwInput) pwInput.value = '';
+    if (data?.email) _oauthSessions.delete(data.email);
+    toast(formatOauthSuccessToast(data), 'success');
+    if (data?.email) addActivity('green', `${esc(t('activity.reauth_outlook'))} <span class="activity-hl">${esc(data.email)}</span>`, true);
     await Promise.all([loadOutlookStats(), loadOutlookAccounts()]);
   } catch (e) {
     toast(e.message || t('op.oauth_submit_failed'), 'error');
@@ -355,4 +512,4 @@ async function doBatchDeleteOl() {
 function placeOutlookOauthPanel() {
   initOutlookConfigCards();
 }
-export { batchCheckOutlook, batchDeleteOutlook, batchRenewOutlook, checkSingleOl, copyOutlookOauthPassword, deleteOlAccount, doBatchDeleteOl, doDeleteOl, filterOlAccounts, importOutlook, loadOutlook, loadOutlookAccounts, loadOutlookStats, placeOutlookOauthPanel, renewSingleOl, saveOlSettings, startOutlookOauth, submitOutlookOauthFinalUrl, toggleAllOl };
+export { batchCheckOutlook, batchDeleteOutlook, batchRenewOutlook, checkSingleOl, closeOutlookOauthDialog, copyOutlookOauthPassword, copyOutlookOauthUrl, deleteOlAccount, doBatchDeleteOl, doDeleteOl, filterOlAccounts, importOutlook, loadOutlook, loadOutlookAccounts, loadOutlookStats, placeOutlookOauthPanel, refreshOutlookOauthLink, renewSingleOl, saveOlSettings, startOutlookOauth, submitOutlookOauthFinalUrl, submitOutlookOauthModal, toggleAllOl, toggleOutlookNewPassword };

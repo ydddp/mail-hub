@@ -385,6 +385,7 @@ try {
           <span><span data-i18n="outlook.available">可用</span> <b id="ol-available">—</b></span>
           <span><span data-i18n="outlook.assigned">已分配</span> <b id="ol-assigned">—</b></span>
           <span><span data-i18n="outlook.valid_token">有效令牌</span> <b id="ol-valid">—</b></span>
+          <span id="ol-stat-invalid"><span data-i18n="outlook.invalid_token">无效令牌</span> <b id="ol-invalid">—</b></span>
           <span id="ol-stat-pending"><span data-i18n="outlook.pending_oauth">待授权</span> <b id="ol-pending-oauth">—</b></span>
           <span id="ol-stat-notoken"><span data-i18n="outlook.no_token">需授权</span> <b id="ol-no-token">—</b></span>
           <span id="outlook-status" class="is-bad" hidden></span>
@@ -414,9 +415,12 @@ try {
           <div class="config-pane fold-pad" role="tabpanel" data-pane="oauth" hidden>
             <p class="form-hint flush" data-i18n="outlook.oauth_thunderbird_hint"></p>
             <p class="form-hint oauth-manual-hint" data-i18n="outlook.oauth_manual_hint"></p>
-            <div class="input-action wrap">
-              <input id="ol-oauth-final-url" class="mono" data-i18n-ph="outlook.oauth_final_url_ph" placeholder="https://localhost/?code=...&state=...">
-              <button class="btn btn-primary" data-on-click="submitOutlookOauthFinalUrl" data-i18n="outlook.submit_final_url">提交最终 URL</button>
+            <div class="oauth-manual-form">
+              <div class="input-action wrap">
+                <input id="ol-oauth-final-url" class="mono" data-i18n-ph="outlook.oauth_final_url_ph" placeholder="https://localhost/?code=...&state=...">
+                <button class="btn btn-primary" data-on-click="submitOutlookOauthFinalUrl" data-i18n="outlook.submit_final_url">提交最终 URL</button>
+              </div>
+              <input id="ol-oauth-new-password" type="password" autocomplete="new-password" data-i18n-ph="outlook.oauth_new_password_ph" placeholder="新密码（可选，登录时修改密码才填写）">
             </div>
             <details class="form-hint oauth-advanced">
               <summary data-i18n="outlook.advanced_custom_oauth">高级：自定义 OAuth（可选）</summary>

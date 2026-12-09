@@ -13,6 +13,7 @@
 .overlay{display:flex;position:fixed;inset:0;background:var(--overlay-bg);z-index:50;align-items:center;justify-content:center;opacity:0;visibility:hidden;pointer-events:none;transition:opacity var(--dur-fast) var(--ease-out),visibility 0s linear var(--dur-fast)}
 .overlay.show{opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s}
 .dialog{background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius);padding:24px;width:380px;box-shadow:var(--shadow-overlay);transform:scale(.97);opacity:0;transition:opacity var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out);transform-origin:center}
+.dialog:has(.oauth-modal){width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow-y:auto}
 .overlay.show .dialog{transform:scale(1);opacity:1}
 .dialog h3{font-size:var(--text-lg);font-weight:var(--fw-semibold);margin-bottom:8px}
 .dialog p{font-size:var(--text-md);color:var(--text2);margin-bottom:16px}
