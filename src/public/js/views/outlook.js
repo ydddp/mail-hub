@@ -188,10 +188,12 @@ function parseOauthFinalUrlParams(rawUrl) {
   } catch {
     return null;
   }
-  const code = url.searchParams.get('code') || '';
-  const state = url.searchParams.get('state') || '';
-  if (!code || !state) return null;
-  return { code, state };
+  return {
+    code: url.searchParams.get('code') || '',
+    state: url.searchParams.get('state') || '',
+    error: url.searchParams.get('error') || '',
+    errorDescription: url.searchParams.get('error_description') || '',
+  };
 }
 
 function formatOauthSuccessToast(data) {
@@ -231,6 +233,7 @@ function renderOutlookOauthDialog(entry, preserved = {}) {
     <div class="oauth-step">
       <label class="oauth-step-title" for="ol-reauth-final-url">${esc(t('outlook.reauth_step2'))}</label>
       <input id="ol-reauth-final-url" class="mono" type="text" value="${escAttr(preserved.finalUrl || '')}" placeholder="${escAttr(t('outlook.oauth_final_url_ph'))}"${on('keydown:Enter', 'clickById', 'ol-reauth-submit')}>
+      <p class="form-hint flush">${esc(t('outlook.reauth_url_check_hint'))}</p>
     </div>
     <div class="oauth-step">
       <label class="oauth-step-title" for="ol-reauth-new-password">${esc(t('outlook.reauth_step3'))}</label>
@@ -347,7 +350,17 @@ async function submitOutlookOauthModal(email, sessionId) {
     setOauthFeedback(t('validate.no_content'));
     return;
   }
-  if (!parseOauthFinalUrlParams(finalUrl)) {
+  const parsed = parseOauthFinalUrlParams(finalUrl);
+  if (!parsed) {
+    setOauthFeedback(t('outlook.reauth_invalid_url'));
+    return;
+  }
+  if (!parsed.code && parsed.error) {
+    _oauthSessions.delete(email);
+    setOauthFeedback(t('outlook.reauth_ms_error', { error: parsed.error }));
+    return;
+  }
+  if (!parsed.code || !parsed.state) {
     setOauthFeedback(t('outlook.reauth_invalid_url'));
     return;
   }
@@ -382,6 +395,10 @@ async function submitOutlookOauthFinalUrl() {
   const finalUrl = input?.value.trim();
   const newPassword = pwInput?.value || '';
   if (!finalUrl) return toast(t('validate.no_content'), 'error');
+  const parsed = parseOauthFinalUrlParams(finalUrl);
+  if (parsed && !parsed.code && parsed.error) {
+    return toast(t('outlook.reauth_ms_error', { error: parsed.error }), 'error');
+  }
   if (newPassword && !newPassword.trim()) return toast(t('outlook.reauth_blank_password'), 'error');
   try {
     toast(t('op.oauth_code_submitting'));

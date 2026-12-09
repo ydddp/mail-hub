@@ -484,6 +484,7 @@ describe('Outlook OAuth completion', () => {
     });
     expect(data.sessionId).toBeTruthy();
     expect(url.searchParams.get('login_hint')).toBe('bare@outlook.com');
+    expect(url.searchParams.get('prompt')).toBe('login');
     expect(url.pathname).toBe('/common/oauth2/v2.0/authorize');
     expect(url.searchParams.get('client_id')).toBe(THUNDERBIRD_CLIENT_ID);
     expect(url.searchParams.get('redirect_uri')).toBe(THUNDERBIRD_REDIRECT_URI);
