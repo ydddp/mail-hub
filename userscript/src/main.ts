@@ -213,6 +213,7 @@ export async function main(): Promise<void> {
       drawer: ui.drawer,
       bodyVisible: ui.bodyVisible,
       confirmReplace: ui.confirmReplace,
+      canDiscard: stage === 'waiting' || stage === 'result',
       noticeDetail: ui.notice?.detail ?? null,
       noticeTone: ui.notice?.tone ?? null,
       unseen: ui.unseen,
@@ -555,14 +556,14 @@ export async function main(): Promise<void> {
     }
   }
 
-  async function reportAndClose(): Promise<void> {
+  async function reportAndClose(outcome: 'success' | 'discard' = 'success'): Promise<boolean> {
     const active = session;
-    if (!active?.state.inbox) return;
+    if (!active?.state.inbox) return false;
     // A retry starts clean: the previous failure's label must not sit next to 上报中.
     setNotice(null);
     if (!active.state.reported) {
       ui.pending = 'reporting';
-      const reporting = active.reportSuccess();
+      const reporting = outcome === 'discard' ? active.reportDiscard() : active.reportSuccess();
       render();
       try {
         await reporting;
@@ -573,12 +574,12 @@ export async function main(): Promise<void> {
         if (isUnknownOutcome(error)) setNotice(t('note.reportUnknown'), 'error', t('note.reportUnknownAfter', { error: describeError(error) }));
         else setNotice(t('note.reportFailed'), 'error', t('note.reportFailedAfter', { error: describeError(error) }));
         render();
-        return;
+        return false;
       } finally {
         ui.pending = null;
       }
     }
-    await endUse();
+    return await endUse();
   }
 
   async function reportOnly(): Promise<void> {
@@ -629,6 +630,11 @@ export async function main(): Promise<void> {
   async function replaceInbox(): Promise<void> {
     ui.confirmReplace = false;
     if (await endUse()) await getInbox();
+  }
+
+  async function discardAndReplace(): Promise<void> {
+    ui.confirmReplace = false;
+    if (await reportAndClose('discard')) await getInbox();
   }
 
   async function continuePolling(): Promise<void> {
@@ -746,8 +752,10 @@ export async function main(): Promise<void> {
       },
       openLink,
       continuePolling: () => { void continuePolling(); },
-      finish: () => { void reportAndClose(); },
+      finish: () => { void reportAndClose('success'); },
       reportOnly: () => { void reportOnly(); },
+      discardAndClose: () => { void reportAndClose('discard'); },
+      discardAndReplace: () => { void discardAndReplace(); },
       endUse: () => { void endUse(); },
       askReplace: () => { ui.confirmReplace = true; render(); },
       confirmReplace: () => { void replaceInbox(); },

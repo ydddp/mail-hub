@@ -27,8 +27,9 @@ function renderInboxTable(rows) {
         ${iconBtn('inbox', t('inbox.receive'), on('click', 'viewInbox', i.id), 'blue')}
         ${iconBtn('code', t('inbox.extract'), on('click', 'getCode', i.id), 'blue')}
         ${i.status==='active' ? `
-          ${iconBtn('check', t('inbox.success'), on('click', 'reportInbox', i.id, true), 'blue')}
-          ${iconBtn('x', t('inbox.fail'), on('click', 'reportInbox', i.id, false), 'amber')}
+          ${iconBtn('check', t('inbox.success'), on('click', 'reportInbox', i.id, 'success'), 'blue')}
+          ${iconBtn('x', t('inbox.fail'), on('click', 'reportInbox', i.id, 'fail'), 'amber')}
+          ${iconBtn('ban', t('inbox.discard'), on('click', 'reportInbox', i.id, 'discard'), 'amber')}
           ${iconBtn('trash', t('common.close'), on('click', 'closeInbox', i.id), 'danger')}
         ` : ''}
       </td>
@@ -595,12 +596,16 @@ async function getCode(id, wait = false, keepResult = false) {
   }
 }
 
-async function reportInbox(id, success) {
+async function reportInbox(id, outcome) {
+  const resolved = outcome === true ? 'success' : outcome === false ? 'fail' : outcome;
   try {
-    const result = await api(`/inbox/${id}/report`, { method: 'POST', body: JSON.stringify({ success }) });
-    if (success) {
+    const result = await api(`/inbox/${id}/report`, { method: 'POST', body: JSON.stringify({ outcome: resolved }) });
+    if (resolved === 'success') {
       toast(t('toast.reported_success'));
       addActivity('green', t('activity.reported_success'));
+    } else if (resolved === 'discard') {
+      toast(t('toast.reported_discard'));
+      addActivity('amber', t('activity.reported_discard'));
     } else {
       const info = result.blocked?.length ? ` → blocked ${result.blocked.map(b => b.domain).join(', ')}` : '';
       toast(t('toast.reported_fail') + info);
@@ -654,12 +659,13 @@ async function batchCloseInbox() {
   loadInboxes();
 }
 
-async function batchReportInbox(success) {
+async function batchReportInbox(outcome) {
+  const resolved = outcome === true ? 'success' : outcome === false ? 'fail' : outcome;
   const ids = getSelectedInboxIds();
   if (!ids.length) return toast(t('common.select_first') || '请先选择', 'error');
   let ok = 0, fail = 0;
   for (const id of ids) {
-    try { await api(`/inbox/${id}/report`, { method: 'POST', body: JSON.stringify({ success }) }); ok++; }
+    try { await api(`/inbox/${id}/report`, { method: 'POST', body: JSON.stringify({ outcome: resolved }) }); ok++; }
     catch (e) { fail++; console.error('batchReport', id, e); }
   }
   const msg = fail

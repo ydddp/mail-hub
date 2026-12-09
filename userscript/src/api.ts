@@ -163,6 +163,8 @@ export interface CodeResult {
   receivedAt: string | null;
 }
 
+export type ReportOutcome = 'success' | 'fail' | 'discard';
+
 export interface ReportResult {
   ok: boolean;
   action?: string;
@@ -190,6 +192,7 @@ export interface ApiClient {
   listMessages(inboxId: string): Promise<MessageSummary[]>;
   getMessage(inboxId: string, messageId: string): Promise<MessageDetail>;
   reportSuccess(inboxId: string, service: string): Promise<ReportResult>;
+  reportDiscard(inboxId: string, service: string): Promise<ReportResult>;
   closeInbox(inboxId: string): Promise<ReportResult>;
 }
 
@@ -490,6 +493,19 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         'POST',
         endpoint(`/api/inbox/${encodeURIComponent(inboxId)}/report`),
         { success: true, service: normalized },
+        options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      );
+      const record = asRecord(payload);
+      return { ok: record?.ok !== false, action: typeof record?.action === 'string' ? record.action : undefined };
+    },
+
+    async reportDiscard(inboxId, service) {
+      const normalized = normalizeService(service);
+      if (!normalized) throw new ApiError('invalid', t('err.badService'));
+      const { payload } = await request(
+        'POST',
+        endpoint(`/api/inbox/${encodeURIComponent(inboxId)}/report`),
+        { outcome: 'discard', service: normalized },
         options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       );
       const record = asRecord(payload);

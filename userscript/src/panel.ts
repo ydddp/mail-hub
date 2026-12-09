@@ -62,6 +62,7 @@ export interface PanelView {
   drawer: 'closed' | 'main' | 'settings';
   bodyVisible: boolean;
   confirmReplace: boolean;
+  canDiscard: boolean;
   /** Full text of the current notice; the capsule only has room for its label. */
   noticeDetail: string | null;
   noticeTone: 'warn' | 'error' | null;
@@ -90,6 +91,8 @@ export interface PanelCallbacks {
   continuePolling(): void;
   finish(): void;
   reportOnly(): void;
+  discardAndClose(): void;
+  discardAndReplace(): void;
   endUse(): void;
   askReplace(): void;
   confirmReplace(): void;
@@ -187,6 +190,7 @@ const MARKUP = `
             <p data-i18n="drawer.replaceWarning"></p>
             <div class="row end">
               <button class="btn" type="button" data-action="cancel-replace" data-i18n="drawer.cancel"></button>
+              <button class="btn" type="button" data-action="discard-replace" data-ref="discard-replace" data-i18n="drawer.discardReplace"></button>
               <button class="btn danger" type="button" data-action="confirm-replace" data-i18n="drawer.replaceConfirm"></button>
             </div>
           </div>
@@ -217,7 +221,10 @@ const MARKUP = `
             <button class="btn primary grow" type="button" data-action="finish" data-ref="finish-btn" data-i18n="drawer.finish"></button>
             <button class="btn" type="button" data-action="end" data-ref="end-btn" data-i18n="drawer.end"></button>
           </div>
-          <button class="link" type="button" data-action="report-only" data-ref="report-only" data-i18n="drawer.reportOnly"></button>
+          <div class="finish-links">
+            <button class="link" type="button" data-action="report-only" data-ref="report-only" data-i18n="drawer.reportOnly"></button>
+            <button class="link" type="button" data-action="discard-end" data-ref="discard-end" data-i18n="drawer.discardEnd"></button>
+          </div>
         </div>
 
         <div class="foot">
@@ -838,6 +845,7 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
     ref('copy-inline').hidden = next.plan.addressFill;
     $<HTMLButtonElement>('[data-action="replace"]').hidden = !next.plan.canReplace || next.confirmReplace;
     ref('replace-confirm').hidden = !next.confirmReplace;
+    ref<HTMLButtonElement>('discard-replace').hidden = !next.canDiscard;
 
     renderResult(next);
 
@@ -845,6 +853,7 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
     finish.hidden = next.plan.finish === 'none';
     ref<HTMLButtonElement>('finish-btn').hidden = next.plan.finish !== 'full';
     ref<HTMLButtonElement>('report-only').hidden = next.plan.finish !== 'full';
+    ref<HTMLButtonElement>('discard-end').hidden = next.plan.finish !== 'full';
     ref<HTMLButtonElement>('end-btn').classList.toggle('primary', next.plan.finish === 'end-only');
     ref<HTMLButtonElement>('end-btn').classList.toggle('grow', next.plan.finish === 'end-only');
     // One connection: just say which. Several: switch right here.
@@ -1090,6 +1099,7 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
       case 'copy-address': if (view.address) callbacks.copy(view.address); return;
       case 'replace': callbacks.askReplace(); return;
       case 'cancel-replace': callbacks.cancelReplace(); return;
+      case 'discard-replace': callbacks.discardAndReplace(); return;
       case 'confirm-replace': callbacks.confirmReplace(); return;
       case 'open-link': if (result?.link) callbacks.openLink(result.link.url); return;
       case 'capsule-link': if (view.capsule.link) callbacks.openLink(view.capsule.link.url); return;
@@ -1099,6 +1109,7 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
       case 'finish': callbacks.finish(); return;
       case 'end': callbacks.endUse(); return;
       case 'report-only': callbacks.reportOnly(); return;
+      case 'discard-end': callbacks.discardAndClose(); return;
       case 'settings': callbacks.setDrawer('settings'); return;
       case 'back': callbacks.setDrawer('main'); return;
       case 'record-shortcut': callbacks.recordShortcut(); return;

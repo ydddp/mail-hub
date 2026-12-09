@@ -134,7 +134,7 @@ optional. The reporting mechanism is the backbone of service quality:
 
   - It tracks provider reliability (success/failure statistics)
   - It helps the operator identify unreliable providers and domains
-  - It prevents Outlook pool accounts from being reused for the same service
+  - It prevents Outlook pool accounts and iCloud aliases from being reused for the same service
 
 Failing to report results degrades the service for everyone. ALWAYS report.
 
@@ -176,7 +176,7 @@ Response 201:
 ⚠️ The "for" field MUST be the target service's domain name (e.g. "twitter.com",
 "discord.com", "steam.com"). It is used for:
   - Avoiding domains already blocked by that service
-  - Preventing Outlook accounts from being reused for the same service
+  - Preventing Outlook accounts and iCloud aliases from being reused for the same service
     (unless "alias" is set — see below)
   - Statistics and management tracking by the service operator
 Do NOT omit this field. The service operator requires it for management purposes.
@@ -346,20 +346,22 @@ retrying a failed creation; do not blindly create a replacement account.
 
 Request body (JSON):
   {
-    "success": true,           // whether the email was received and usable
-    "service": "twitter.com"   // target service domain — include if not set via "for" at creation
+    "outcome": "success",      // "success" | "fail" | "discard" (or legacy boolean "success")
+    "service": "twitter.com"   // target service domain — include if not set via "for" at creation; required for "discard"
   }
 
 Response 200:
-  { "ok": true, "action": "stats_updated" }     // on success=true
-  { "ok": true, "action": "fail_recorded" }      // on success=false, no auto-block triggered
+  { "ok": true, "action": "stats_updated" }     // on outcome="success" / success=true
+  { "ok": true, "action": "discarded", "excluded": true } // on outcome="discard" (Outlook/iCloud exclude account/alias for this service; no domain block)
+  { "ok": true, "action": "fail_recorded" }      // on outcome="fail" / success=false, no auto-block triggered
   { "ok": true, "action": "auto_blocked", "blocked": [ { "service": "twitter.com", "domain": "tmpmail.org", "rule": 1 } ] }
-    // on success=false, auto-block rule triggered (domain banned for that service)
+    // on outcome="fail" / success=false, auto-block rule triggered (domain banned for that service)
 
 YOU MUST CALL THIS ENDPOINT. Every inbox usage MUST end with a report.
-  - success=true  → updates service statistics; Outlook records this service
+  - outcome="success" (or success=true)  → updates service statistics; Outlook and iCloud record this service
+  - outcome="discard"                    → excludes this Outlook account / iCloud alias for this service without triggering domain auto-block
   - reports do not reorder providers; dispatch order is configured by the admin
-  - success=false → failure logged; if configurable auto-block rules are met, the domain
+  - outcome="fail" (or success=false)    → failure logged; if configurable auto-block rules are met, the domain
     is automatically banned for the service (e.g. 3 failures in 24 hours)
   - "service" should be the same domain you passed as "for" when creating the inbox
 
@@ -460,6 +462,7 @@ The operator can enable auto-dispatch for any provider through the admin panel.
 ### Outlook
 Uses a pool of pre-imported Microsoft accounts (1:1 assignment per inbox).
 Accounts are returned to the pool when the inbox is closed.
+If mailbox reading encounters a deterministic OAuth rejection (HTTP 400/401/403 such as invalid_grant), the account is automatically marked token_status = "invalid" so broken accounts are not kept at the head of the pool.
 Auto-dispatch: off by default (paid). Use provider: "outlook" to request explicitly.
 
 Admin POST /api/outlook/check and /api/outlook/renew return unknown for stale
@@ -491,6 +494,7 @@ tops the pool up. Addresses return to the pool when an inbox is closed: each
 Apple ID has a lifetime cap of 750 Hide My Email addresses, so aliases are
 recycled rather than burned. Retiring an address deactivates it at Apple and is
 irreversible; use it only for an address that must never be issued again.
+Reporting outcome="success" or "discard" records the target service on the alias so that alias is excluded from future allocations for that service (without retiring it at Apple).
 
 When multiple Apple IDs are configured, use the optional "account" field
 documented under POST /api/inbox to choose which account's pool to draw from.

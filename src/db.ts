@@ -335,6 +335,7 @@ CREATE TABLE IF NOT EXISTS service_stats (
   inbox_count INTEGER NOT NULL DEFAULT 0,
   success_count INTEGER NOT NULL DEFAULT 0,
   fail_count INTEGER NOT NULL DEFAULT 0,
+  discard_count INTEGER NOT NULL DEFAULT 0,
   first_used_at TEXT,
   last_used_at TEXT
 );
@@ -396,6 +397,7 @@ CREATE TABLE IF NOT EXISTS icloud_addresses (
   assigned_inbox_id TEXT,
   assigned_at TEXT,
   use_count INTEGER NOT NULL DEFAULT 0,
+  used_services TEXT NOT NULL DEFAULT '[]',
   upstream_active INTEGER,
   upstream_checked_at TEXT,
   retire_op_id TEXT,
@@ -481,6 +483,8 @@ export function initDb(): Database.Database {
     `ALTER TABLE icloud_addresses ADD COLUMN retire_started_at INTEGER`,
     `ALTER TABLE icloud_addresses ADD COLUMN retire_lease_until INTEGER`,
     `ALTER TABLE batch_jobs ADD COLUMN retry_of TEXT`,
+    `ALTER TABLE service_stats ADD COLUMN discard_count INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE icloud_addresses ADD COLUMN used_services TEXT NOT NULL DEFAULT '[]'`,
   ];
   for (const sql of migrations) {
     try { db.exec(sql); } catch (e) {
@@ -640,11 +644,18 @@ export function bumpServiceCreated(name: string): void {
   `).run(service);
 }
 
-export function bumpServiceReported(name: string, success: boolean): void {
+export type ReportOutcome = 'success' | 'fail' | 'discard';
+
+export function bumpServiceReported(name: string, outcome: ReportOutcome | boolean): void {
   const service = typeof name === 'string' ? name.trim() : '';
   if (!service) return;
-  // Column picked from a boolean, never from user input.
-  const column = success ? 'success_count' : 'fail_count';
+  const resolved: ReportOutcome = outcome === true ? 'success' : outcome === false ? 'fail' : outcome;
+  // Column picked from an allowlisted enum, never from user input.
+  const column = resolved === 'success'
+    ? 'success_count'
+    : resolved === 'discard'
+      ? 'discard_count'
+      : 'fail_count';
   prepareCached(getDb(), `
     INSERT INTO service_stats (name, ${column}, first_used_at, last_used_at)
     VALUES (?, 1, datetime('now'), datetime('now'))

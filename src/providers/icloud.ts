@@ -258,7 +258,7 @@ export class IcloudProvider extends BaseProvider {
     return 'static';
   }
 
-  async getDomains(): Promise<string[]> {
+  async getDomains(opts?: { for?: string; alias?: boolean }): Promise<string[]> {
     const accounts = allRows<{ id: string; status: string; last_error: string | null }>(
       getDb(),
       `SELECT id, status, last_error FROM icloud_accounts`,
@@ -271,15 +271,21 @@ export class IcloudProvider extends BaseProvider {
       // three an alias lands on, so advertising all of them lets the dispatcher
       // pick one the pool holds nothing for — and createInbox then refuses a
       // request it could have served from a domain it never offered.
+      const serviceFilter = opts?.for
+        ? ` AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.used_services) AND json_type(a.used_services) = 'array' THEN a.used_services ELSE '[]' END) WHERE value = ?)`
+        : '';
+      const params = opts?.for ? [opts.for] : [];
       const held = allRows<{ domain: string }>(
         getDb(),
         `SELECT DISTINCT substr(a.hme, instr(a.hme, '@') + 1) AS domain
            FROM icloud_addresses a
            JOIN icloud_accounts c ON c.id = a.account_id
           WHERE a.state = 'free' AND (a.upstream_active IS NULL OR a.upstream_active = 1)
-            AND c.status IN ('active', 'degraded')`,
+            AND c.status IN ('active', 'degraded')${serviceFilter}`,
+        ...params,
       ).map((r) => r.domain);
-      return held.length ? held : ICLOUD_DOMAINS;
+      if (held.length) return held;
+      return opts?.for ? [] : ICLOUD_DOMAINS;
     }
 
     // Returning an empty list here surfaces as the dispatcher's generic "no
@@ -300,7 +306,7 @@ export class IcloudProvider extends BaseProvider {
     return [];
   }
 
-  async createInbox(opts?: { domain?: string; inboxId?: string; account?: string }): Promise<InboxData> {
+  async createInbox(opts?: { domain?: string; for?: string; inboxId?: string; account?: string }): Promise<InboxData> {
     const db = getDb();
     const inboxId = opts?.inboxId ?? `pending-${randomUUID()}`;
 
@@ -319,6 +325,11 @@ export class IcloudProvider extends BaseProvider {
     const accountFilter = opts?.account ? ` AND (c.id = ? OR c.apple_id = ?)` : '';
     if (opts?.account) params.push(opts.account, opts.account);
 
+    const serviceFilter = opts?.for
+      ? ` AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(a.used_services) AND json_type(a.used_services) = 'array' THEN a.used_services ELSE '[]' END) WHERE value = ?)`
+      : '';
+    if (opts?.for) params.push(opts.for);
+
     // Claim in one conditional statement, exactly as Outlook does: the WHERE
     // clause is the lock, and changes === 0 means someone else won the race.
     const candidates = allRows<{ hme: string; account_id: string; anonymous_id: string }>(
@@ -327,20 +338,26 @@ export class IcloudProvider extends BaseProvider {
          FROM icloud_addresses a
          JOIN icloud_accounts c ON c.id = a.account_id
         WHERE a.state = 'free' AND (a.upstream_active IS NULL OR a.upstream_active = 1)
-          AND c.status IN ('active', 'degraded')${domainFilter}${accountFilter}
+          AND c.status IN ('active', 'degraded')${domainFilter}${accountFilter}${serviceFilter}
         ORDER BY a.use_count ASC, a.created_at ASC`,
       ...params,
     );
 
+    const claimServiceFilter = opts?.for
+      ? ` AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(used_services) AND json_type(used_services) = 'array' THEN used_services ELSE '[]' END) WHERE value = ?)`
+      : '';
+
     for (const candidate of candidates) {
+      const claimParams: string[] = [inboxId, candidate.hme];
+      if (opts?.for) claimParams.push(opts.for);
       const claimed = db.prepare(
         `UPDATE icloud_addresses
             SET state = 'assigned',
                 assigned_inbox_id = ?,
                 assigned_at = datetime('now'),
                 use_count = use_count + 1
-          WHERE hme = ? AND state = 'free' AND (upstream_active IS NULL OR upstream_active = 1)`,
-      ).run(inboxId, candidate.hme);
+          WHERE hme = ? AND state = 'free' AND (upstream_active IS NULL OR upstream_active = 1)${claimServiceFilter}`,
+      ).run(...claimParams);
 
       if (claimed.changes === 1) {
         return {
@@ -358,8 +375,8 @@ export class IcloudProvider extends BaseProvider {
 
     throw new NoAssetCreatedError(
       opts?.account
-        ? `No free iCloud address for account '${opts.account}'; refill it, or omit the account to draw from any`
-        : 'No free iCloud address in the pool; refill it before dispatching to this provider',
+        ? `No free iCloud address for account '${opts.account}'${opts?.for ? ` and service '${opts.for}'` : ''}; refill it, or omit the account to draw from any`
+        : `No free iCloud address in the pool${opts?.for ? ` for '${opts.for}'` : ''}; refill it before dispatching to this provider`,
     );
   }
 

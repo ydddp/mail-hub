@@ -448,18 +448,24 @@ Report the outcome of using an inbox. This is the backbone of service quality â€
 **Request** (JSON):
 ```json
 {
-  "success": true,
+  "outcome": "success",
   "service": "twitter.com"
 }
 ```
-- `success` (boolean, required): Whether the email arrived and was usable
-- `service` (string, optional): Target service domain (falls back to `for` from creation)
+- `outcome` (`"success" | "fail" | "discard"`, optional): Preferred tri-state outcome. If omitted, falls back to `success` (`true` -> `"success"`, `false` -> `"fail"`).
+- `success` (boolean, optional): Backward-compatible outcome when `outcome` is omitted (conflicts with `outcome` return `400`).
+- `service` (string, optional): Target service domain (falls back to `for` from creation; required when `outcome` is `"discard"`).
 
 **Response 200**:
 
 Success:
 ```json
 { "ok": true, "action": "stats_updated" }
+```
+
+Discard (exclude Outlook account / iCloud alias for this service without domain auto-block):
+```json
+{ "ok": true, "action": "discarded", "excluded": true }
 ```
 
 Failure (no auto-block):
@@ -479,8 +485,9 @@ Failure (auto-block triggered):
 ```
 
 **Side effects**:
-- `success=true`: Increments provider success count; records service for Outlook accounts
-- `success=false`: Increments provider fail count; logs to fail log; checks auto-block rules
+- `outcome="success"` (or `success=true`): Increments provider & service success counts; records `service` on Outlook accounts and iCloud aliases so they are not re-assigned to that service
+- `outcome="discard"`: Increments service discard count and records `service` on Outlook accounts and iCloud aliases (`excluded: true`), without touching provider stats, fail logs, or domain auto-block rules
+- `outcome="fail"` (or `success=false`): Increments provider & service fail counts; logs to fail log; checks domain auto-block rules
 
 ---
 
@@ -2095,6 +2102,7 @@ disappears from this list just because its inboxes aged out.
     "totalServices": 10,
     "totalInboxes": 150,
     "totalFailures": 12,
+    "totalDiscards": 3,
     "totalBlocks": 5
   },
   "services": [
@@ -2104,6 +2112,7 @@ disappears from this list just because its inboxes aged out.
       "activeInboxes": 3,
       "successCount": 40,
       "failCount": 2,
+      "discardCount": 1,
       "blockCount": 1,
       "firstUsed": "2024-12-01T00:00:00Z",
       "lastUsed": "2025-01-01T00:00:00Z"
@@ -2125,6 +2134,7 @@ counts currently active (still retained) inboxes.
     "totalInboxes": 45,
     "successCount": 40,
     "failCount": 2,
+    "discardCount": 1,
     "firstUsed": "2024-12-01T00:00:00Z",
     "lastUsed": "2025-01-01T00:00:00Z"
   },

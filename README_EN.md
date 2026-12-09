@@ -169,11 +169,17 @@ curl "http://localhost:3100/api/inbox/{id}/code?wait=true" \
 curl "http://localhost:3100/api/inbox/{id}/code?selection=matching&wait=true&excludeMessageId=message-123" \
   -H "Authorization: Bearer your-secret"
 
-# Report result
+# Report result (outcome supports "success" | "fail" | "discard"; legacy boolean "success" remains supported)
 curl -X POST http://localhost:3100/api/inbox/{id}/report \
   -H "Authorization: Bearer YOUR_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"success": true, "service": "twitter.com"}'
+  -d '{"outcome": "success", "service": "twitter.com"}'
+
+# Discard the current Outlook account / iCloud alias for this service only (without domain auto-blocking)
+curl -X POST http://localhost:3100/api/inbox/{id}/report \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"outcome": "discard", "service": "twitter.com"}'
 
 # Close inbox
 curl -X DELETE http://localhost:3100/api/inbox/{id} \

@@ -81,7 +81,7 @@ pm2 start ecosystem.config.cjs
 
 ## 浏览器助手
 
-在注册网站上用的 Tampermonkey 脚本：唤出一条小面板取一个临时邮箱，点「填入」自动写进网页的邮箱框，收到邮件后再一键填入验证码或打开验证链接，最后上报成功并关闭邮箱。网页跳转（包括跳到第三方登录页）后会接着显示同一个邮箱。
+在注册网站上用的 Tampermonkey 脚本：唤出一条小面板取一个临时邮箱，点「填入」自动写进网页的邮箱框，收到邮件后再一键填入验证码或打开验证链接，最后上报成功或弃用并关闭邮箱。网页跳转（包括跳到第三方登录页）后会接着显示同一个邮箱。
 
 先装好 [Tampermonkey](https://www.tampermonkey.net/)，再从下面两处任选一处安装：
 
@@ -183,11 +183,17 @@ curl "http://localhost:3100/api/inbox/{id}/code?wait=true" \
 curl "http://localhost:3100/api/inbox/{id}/code?selection=matching&wait=true&excludeMessageId=message-123" \
   -H "Authorization: Bearer YOUR_KEY"
 
-# 上报结果
+# 上报结果（outcome 支持 success / fail / discard；旧字段 success: true/false 仍向后兼容）
 curl -X POST http://localhost:3100/api/inbox/{id}/report \
   -H "Authorization: Bearer YOUR_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"success": true, "service": "twitter.com"}'
+  -d '{"outcome": "success", "service": "twitter.com"}'
+
+# 弃用当前 Outlook 账号 / iCloud 别名（仅对该服务排除，不触发域名自动封禁）
+curl -X POST http://localhost:3100/api/inbox/{id}/report \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"outcome": "discard", "service": "twitter.com"}'
 
 # 关闭收件箱
 curl -X DELETE http://localhost:3100/api/inbox/{id} \

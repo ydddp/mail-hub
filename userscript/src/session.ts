@@ -223,10 +223,10 @@ export class AssistantSession {
     }
   }
 
-  async reportSuccess(): Promise<ReportResult> {
+  private async reportOutcome(outcome: 'success' | 'discard'): Promise<ReportResult> {
     const inbox = this.current.inbox;
     if (!inbox) throw new Error(t('err.noInbox'));
-    // report is not idempotent upstream: two calls count as two successes.
+    // report is not idempotent upstream: two calls count as two reports.
     if (this.busy === 'report') return { ok: this.current.reported, action: 'in_flight' };
     if (this.current.reported || this.current.phase === 'report-unknown') {
       return { ok: this.current.reported, action: 'already_reported' };
@@ -252,7 +252,9 @@ export class AssistantSession {
     await this.patch({ phase: 'reporting', requestStartedAt: this.now() });
 
     try {
-      const result = await this.client.reportSuccess(inbox.id, inbox.service);
+      const result = outcome === 'discard'
+        ? await this.client.reportDiscard(inbox.id, inbox.service)
+        : await this.client.reportSuccess(inbox.id, inbox.service);
       this.assertCurrent(generation);
       await this.patch({ phase: 'reported', reported: true, reportedAt: this.now(), requestStartedAt: null });
       return result;
@@ -267,6 +269,14 @@ export class AssistantSession {
     } finally {
       this.busy = null;
     }
+  }
+
+  async reportSuccess(): Promise<ReportResult> {
+    return this.reportOutcome('success');
+  }
+
+  async reportDiscard(): Promise<ReportResult> {
+    return this.reportOutcome('discard');
   }
 
   async closeInbox(): Promise<ReportResult | null> {
