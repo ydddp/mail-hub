@@ -145,6 +145,7 @@ function buildAuthorizeUrl(settings: OutlookOAuthSettings, email: string, state:
   url.searchParams.set('scope', settings.scopes);
   url.searchParams.set('state', state);
   url.searchParams.set('login_hint', email);
+  url.searchParams.set('prompt', 'login');
   url.searchParams.set('code_challenge', codeChallenge);
   url.searchParams.set('code_challenge_method', 'S256');
   return url.toString();
