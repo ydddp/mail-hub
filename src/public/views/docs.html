@@ -896,14 +896,16 @@
                 <div class="docs-label" data-i18n="docs.req_body_json">请求体 (JSON)</div>
                 <pre class="docs-code">{
   <span class="ck">"sessionId"</span>: <span class="cs">"..."</span>,
-  <span class="ck">"finalUrl"</span>: <span class="cs">"https://localhost/?code=...&amp;state=..."</span>
+  <span class="ck">"finalUrl"</span>: <span class="cs">"https://localhost/?code=...&amp;state=..."</span>,
+  <span class="ck">"newPassword"</span>: <span class="cs">"optional-new-password"</span>
 }</pre>
                 <div class="docs-label" data-i18n="docs.response_200">响应 200</div>
                 <pre class="docs-code">{
   <span class="ck">"ok"</span>: <span class="cv">true</span>,
   <span class="ck">"sessionId"</span>: <span class="cs">"..."</span>,
   <span class="ck">"email"</span>: <span class="cs">"user@outlook.com"</span>,
-  <span class="ck">"status"</span>: <span class="cs">"completed"</span>
+  <span class="ck">"status"</span>: <span class="cs">"completed"</span>,
+  <span class="ck">"passwordUpdated"</span>: <span class="cv">true</span>
 }</pre>
                 <div class="docs-note" data-i18n="docs.ol_oauth_code_note">也可以提交 code + state。敏感令牌只写入服务端，不会在响应中返回。</div>
               </div>

@@ -993,4 +993,173 @@ describe('Outlook OAuth completion', () => {
     const includeFailedData = await includeFailedRes.json() as { email: string };
     expect(includeFailedData.email).toBe('failed@outlook.com');
   });
+
+  it('re-authorizes an invalid account with Thunderbird preset, updates password, and preserves history', async () => {
+    const db = getDb();
+    const email = 'invalid-reauth@outlook.com';
+    db.prepare(
+      `INSERT INTO outlook_accounts
+        (email, password, client_id, refresh_token, token_status, group_name, account_type, used_services, api_type, oauth_last_error, created_at)
+       VALUES (?, ?, ?, ?, 'invalid', 'vip-group', 'long', '["github.com"]', 'graph', 'old-error', '2025-12-01 00:00:00')`,
+    ).run(email, 'old-pw', 'old-client', 'old-refresh');
+    db.prepare(
+      `INSERT INTO inboxes (id, provider, address, auth_data, status, expires_at, closed_at, created_at)
+       VALUES (?, 'outlook', ?, ?, 'closed', '2025-12-02 00:00:00', '2025-12-02 00:00:00', '2025-12-01 01:00:00')`,
+    ).run('hist-inbox-1', email, JSON.stringify({ email }));
+
+    const start = await startThunderbirdOAuth(email);
+    const state = sessionState(start);
+    const output: string[] = [];
+    const spies = [process.stdout, process.stderr].map(stream => vi.spyOn(stream, 'write').mockImplementation(chunk => { output.push(String(chunk)); return true; }));
+
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      const body = String(init?.body || '');
+      if (url.includes('/oauth2/v2.0/token') && body.includes('grant_type=authorization_code')) {
+        return new Response(JSON.stringify({ access_token: 'new-access', refresh_token: 'new-refresh' }), { status: 200 });
+      }
+      if (url.includes('graph.microsoft.com') || url.includes('outlook.office.com/api/')) {
+        return new Response('{}', { status: 401 });
+      }
+      return new Response('{}', { status: 404 });
+    }));
+
+    try {
+      const res = await postOAuth('code', {
+        sessionId: start.sessionId,
+        finalUrl: `https://localhost/?code=reauth-code&state=${encodeURIComponent(state)}`,
+        newPassword: '  new-secret-pw!  ',
+      });
+      expect(res.status).toBe(200);
+      const body = await res.json() as Record<string, unknown>;
+      expect(body).toMatchObject({
+        ok: true,
+        sessionId: start.sessionId,
+        email,
+        preset: 'thunderbird',
+        status: 'completed',
+        passwordUpdated: true,
+        validation: 'valid',
+      });
+      expect(JSON.stringify(body)).not.toContain('new-secret-pw!');
+      expect(output.join('')).not.toContain('new-secret-pw!');
+    } finally {
+      spies.forEach(spy => spy.mockRestore());
+    }
+
+    const account = getRow<Record<string, unknown>>(db, `SELECT * FROM outlook_accounts WHERE email = ?`, email);
+    expect(account).toMatchObject({
+      email,
+      password: '  new-secret-pw!  ',
+      client_id: THUNDERBIRD_CLIENT_ID,
+      refresh_token: 'new-refresh',
+      token_status: 'valid',
+      api_type: 'imap',
+      group_name: 'vip-group',
+      account_type: 'long',
+      used_services: '["github.com"]',
+      oauth_last_error: null,
+      created_at: '2025-12-01 00:00:00',
+    });
+    const history = getRow<{ id: string }>(db, `SELECT id FROM inboxes WHERE id = ?`, 'hist-inbox-1');
+    expect(history).toEqual({ id: 'hist-inbox-1' });
+  });
+
+  it.each([undefined, ''])('keeps existing password when newPassword is %j', async (newPassword) => {
+    const email = `keep-pw-${newPassword === undefined ? 'omitted' : 'empty'}@outlook.com`;
+    insertBareAccount(email);
+    const start = await startCustomOAuth(email);
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/token') && String(init?.body).includes('grant_type=authorization_code')) {
+        return new Response(JSON.stringify({ access_token: 'at', refresh_token: 'rt' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ value: [] }), { status: 200 });
+    }));
+    const payload: Record<string, unknown> = {
+      sessionId: start.sessionId,
+      finalUrl: `http://localhost/?code=ok&state=${encodeURIComponent(sessionState(start))}`,
+    };
+    if (newPassword !== undefined) payload.newPassword = newPassword;
+
+    const res = await postOAuth('code', payload);
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toMatchObject({ ok: true, passwordUpdated: false });
+    expect(getRow<{ password: string }>(getDb(), `SELECT password FROM outlook_accounts WHERE email = ?`, email)).toEqual({ password: 'pw' });
+  });
+
+  it.each([123, '   '])('rejects invalid newPassword (%j) without mutating account or consuming session', async (badPassword) => {
+    insertBareAccount();
+    const start = await startThunderbirdOAuth();
+    const before = oauthSnapshot();
+    const writes = totalChanges();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await postOAuth('code', {
+      sessionId: start.sessionId,
+      finalUrl: `https://localhost/?code=ok&state=${encodeURIComponent(sessionState(start))}`,
+      newPassword: badPassword,
+    });
+    expect(res.status).toBe(400);
+    expect(oauthSnapshot()).toEqual(before);
+    expect(totalChanges()).toBe(writes);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not update password for expired, superseded, assigned, failed, or completed-replay sessions', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    for (const change of ['expired', 'superseded', 'assigned', 'failed', 'completed']) {
+      const email = `pw-guard-${change}@outlook.com`;
+      insertBareAccount(email);
+      const start = await startCustomOAuth(email);
+      if (change === 'superseded') await startCustomOAuth(email);
+      else await invalidateSession(start, change);
+      const before = oauthSnapshot();
+      const writes = totalChanges();
+
+      const res = await postOAuth('code', {
+        sessionId: start.sessionId,
+        finalUrl: `http://localhost/?code=used&state=${encodeURIComponent(sessionState(start))}`,
+        newPassword: 'should-not-save',
+      });
+      expect(res.status).toBe(change === 'completed' ? 200 : 400);
+      expect(oauthSnapshot()).toEqual(before);
+      expect(totalChanges()).toBe(writes);
+      expect(getRow<{ password: string }>(getDb(), `SELECT password FROM outlook_accounts WHERE email = ?`, email)).toEqual({ password: 'pw' });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('resets stale api_type on deferred validation while saving new token and password', async () => {
+    const db = getDb();
+    const email = 'deferred-reset@outlook.com';
+    db.prepare(
+      `INSERT INTO outlook_accounts (email, password, client_id, refresh_token, token_status, api_type)
+       VALUES (?, 'old-pw', 'old-client', 'old-rt', 'invalid', 'graph')`,
+    ).run(email);
+    const start = await startThunderbirdOAuth(email);
+    oauthImapState.connectError = new Error('IMAP unreachable');
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => String(init?.body).includes('grant_type=authorization_code')
+      ? new Response(JSON.stringify({ access_token: 'access', refresh_token: 'issued-refresh' }), { status: 200 })
+      : new Response('{}', { status: 503 })));
+
+    const res = await postOAuth('code', {
+      sessionId: start.sessionId,
+      finalUrl: `https://localhost/?code=single-use&state=${encodeURIComponent(sessionState(start))}`,
+      newPassword: 'updated-pw',
+    });
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toMatchObject({
+      ok: true,
+      passwordUpdated: true,
+      validation: 'deferred',
+    });
+    expect(getRow(db, 'SELECT password, refresh_token, token_status, api_type, last_checked_at FROM outlook_accounts WHERE email = ?', email)).toEqual({
+      password: 'updated-pw',
+      refresh_token: 'issued-refresh',
+      token_status: '',
+      api_type: '',
+      last_checked_at: null,
+    });
+  });
 });
