@@ -207,9 +207,10 @@ try {
         <div class="panel-header">
           <span class="panel-title" data-i18n="inbox.title">邮箱列表</span>
           <div class="panel-actions">
-            <button class="btn btn-sm" data-on-click="batchReportInbox" data-args='[true]'data-i18n="inbox.batch_success">批量成功</button>
-            <button class="btn btn-sm" data-on-click="batchReportInbox" data-args='[false]'data-i18n="inbox.batch_fail">批量失败</button>
-            <button class="btn btn-sm btn-danger" data-on-click="batchCloseInbox"data-i18n="inbox.batch_close">Batch close</button>
+            <button class="btn btn-sm" data-on-click="batchReportInbox" data-args='["success"]' data-i18n="inbox.batch_success">批量成功</button>
+            <button class="btn btn-sm" data-on-click="batchReportInbox" data-args='["fail"]' data-i18n="inbox.batch_fail">批量失败</button>
+            <button class="btn btn-sm" data-on-click="batchReportInbox" data-args='["discard"]' data-i18n="inbox.batch_discard">批量弃用</button>
+            <button class="btn btn-sm btn-danger" data-on-click="batchCloseInbox" data-i18n="inbox.batch_close">Batch close</button>
           </div>
         </div>
         <div class="table-wrap"><table>
@@ -293,6 +294,7 @@ try {
           <span><span data-i18n="svc.total">追踪服务</span> <b id="svc-total">—</b></span>
           <span><span data-i18n="svc.inboxes">累计邮箱</span> <b id="svc-inboxes">—</b></span>
           <span><span data-i18n="svc.failures">累计失败</span> <b id="svc-failures">—</b></span>
+          <span><span data-i18n="svc.discards">累计弃用</span> <b id="svc-discards">—</b></span>
           <span><span data-i18n="svc.blocks">总封禁</span> <b id="svc-blocks">—</b></span>
         </div>
         <div class="header-actions">
@@ -303,7 +305,7 @@ try {
       <div class="panel">
         <div class="panel-header"><span class="panel-title"><span data-i18n="svc.title">服务列表</span></span></div>
         <div class="table-wrap"><table>
-          <thead><tr><th data-i18n="common.service">服务</th><th class="cell-end" data-i18n="svc.col_inboxes">总邮箱</th><th class="cell-end" data-i18n="svc.col_active">活跃</th><th class="cell-end" data-i18n="svc.col_success">成功</th><th class="cell-end" data-i18n="svc.col_failures">失败</th><th class="cell-end" data-i18n="svc.col_blocks">封禁</th><th data-i18n="common.last_used">最后使用</th><th data-i18n="common.actions">操作</th></tr></thead>
+          <thead><tr><th data-i18n="common.service">服务</th><th class="cell-end" data-i18n="svc.col_inboxes">总邮箱</th><th class="cell-end" data-i18n="svc.col_active">活跃</th><th class="cell-end" data-i18n="svc.col_success">成功</th><th class="cell-end" data-i18n="svc.col_failures">失败</th><th class="cell-end" data-i18n="svc.col_discards">弃用</th><th class="cell-end" data-i18n="svc.col_blocks">封禁</th><th data-i18n="common.last_used">最后使用</th><th data-i18n="common.actions">操作</th></tr></thead>
           <tbody id="svc-list"></tbody>
         </table></div>
         <div id="svc-pager"></div>

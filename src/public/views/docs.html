@@ -282,24 +282,32 @@
               <div class="docs-endpoint-header" data-on-click="toggleParentOpen" data-args='[{"$":"el"}]'>
                 <span class="method-tag m-post">POST</span>
                 <span class="path">/api/inbox/:id/report</span>
-                <span class="desc" data-i18n="docs.report_inbox_desc">上报邮箱使用结果（成功/失败）</span>
+                <span class="desc" data-i18n="docs.report_inbox_desc">上报邮箱使用结果（成功/失败/弃用）</span>
               </div>
               <div class="docs-endpoint-body">
                 <div class="docs-label" data-i18n="docs.req_body_json">请求体 (JSON)</div>
                 <div class="table-wrap fit"><table class="docs-param-table">
                   <thead><tr><th data-i18n="docs.param">参数</th><th data-i18n="docs.type">类型</th><th data-i18n="docs.required">必填</th><th data-i18n="docs.description">说明</th></tr></thead>
                   <tbody>
-                    <tr><td class="param-name">success</td><td class="param-type">boolean</td><td><span class="param-req yes" data-i18n="docs.yes">是</span></td><td data-i18n-html="docs.report_inbox_param_success"><code>true</code> 记录成功，<code>false</code> 记录失败（可触发自动封禁规则）</td></tr>
-                    <tr><td class="param-name">service</td><td class="param-type">string</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n="docs.report_inbox_param_service">目标服务名，用于统计和自动封禁规则匹配</td></tr>
+                    <tr><td class="param-name">outcome</td><td class="param-type">string</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n-html="docs.report_inbox_param_outcome"><code>success</code> 成功、<code>fail</code> 失败（可触发自动封禁）、<code>discard</code> 弃用此号（从池中排除该服务但不封域名）</td></tr>
+                    <tr><td class="param-name">success</td><td class="param-type">boolean</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n-html="docs.report_inbox_param_success">向后兼容布尔值（未传 <code>outcome</code> 时生效）：<code>true</code> 记录成功，<code>false</code> 记录失败</td></tr>
+                    <tr><td class="param-name">service</td><td class="param-type">string</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n-html="docs.report_inbox_param_service">目标服务名，用于统计、池排除和自动封禁规则匹配；<code>discard</code> 必填</td></tr>
                   </tbody>
                 </table></div>
                 <div class="docs-label" data-i18n="docs.response_200">响应 200</div>
-                <pre class="docs-code">{
+                <pre class="docs-code"><span class="ck">// outcome: "success"</span>
+{ <span class="ck">"ok"</span>: <span class="cv">true</span>, <span class="ck">"action"</span>: <span class="cs">"stats_updated"</span> }
+
+<span class="ck">// outcome: "discard"</span>
+{ <span class="ck">"ok"</span>: <span class="cv">true</span>, <span class="ck">"action"</span>: <span class="cs">"discarded"</span>, <span class="ck">"excluded"</span>: <span class="cv">true</span> }
+
+<span class="ck">// outcome: "fail" (auto-block triggered)</span>
+{
   <span class="ck">"ok"</span>: <span class="cv">true</span>,
-  <span class="ck">"action"</span>: <span class="cs">"block_recorded"</span>,
-  <span class="ck">"blocked"</span>: { <span class="ck">"service"</span>: <span class="cs">"twitter.com"</span>, <span class="ck">"domain"</span>: <span class="cs">"example.com"</span> }
+  <span class="ck">"action"</span>: <span class="cs">"auto_blocked"</span>,
+  <span class="ck">"blocked"</span>: [{ <span class="ck">"service"</span>: <span class="cs">"twitter.com"</span>, <span class="ck">"domain"</span>: <span class="cs">"example.com"</span>, <span class="ck">"rule"</span>: <span class="cv">1</span> }]
 }</pre>
-                <div class="docs-note" data-i18n="docs.report_inbox_note">上报失败会记录日志。若管理员配置了自动封禁规则（如「某服务失败 3 次/24h 自动封禁」），达到阈值时域名会被自动封禁。</div>
+                <div class="docs-note" data-i18n-html="docs.report_inbox_note">上报 <code>fail</code> 会记录日志并可能触发域名自动封禁；上报 <code>discard</code> 仅将该 Outlook 账号 / iCloud 别名从当前服务排除并记弃用统计，不触发域名封禁。</div>
               </div>
             </div>
 
@@ -1551,7 +1559,7 @@ const code = await fetch(<span class="cs">`/api/inbox/${inbox.id}/code?wait=true
 await fetch(<span class="cs">`/api/inbox/${inbox.id}/report`</span>, {
   method: <span class="cs">'POST'</span>,
   headers: { <span class="cs">'Content-Type'</span>: <span class="cs">'application/json'</span> },
-  body: JSON.stringify({ success: <span class="cv">true</span> })
+  body: JSON.stringify({ outcome: <span class="cs">'success'</span> })
 });
 
 <span class="ck">// 5. Close inbox</span>

@@ -297,4 +297,16 @@ describe('failure classification', () => {
 
     await expect(client(send).listProviders()).rejects.toMatchObject({ kind: 'protocol' });
   });
+
+  it('reportDiscard sends outcome: discard with the normalized service', async () => {
+    const { sent, send } = recorder(() => json(200, { ok: true, action: 'discarded', excluded: true }));
+
+    const result = await client(send).reportDiscard('inbox-1', 'Discord.com');
+    expect(result).toEqual({ ok: true, action: 'discarded' });
+    expect(sent[0]).toMatchObject({
+      method: 'POST',
+      url: 'https://mail.example.com/api/inbox/inbox-1/report',
+    });
+    expect(JSON.parse(sent[0].body!)).toEqual({ outcome: 'discard', service: 'discord.com' });
+  });
 });

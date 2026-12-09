@@ -336,6 +336,7 @@ input::placeholder { color: var(--text3); }
 
 .finish { gap: 6px; }
 .finish .btn { height: 36px; }
+.finish-links { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }
 .finish .link { align-self: center; margin-left: 0; font-size: 12px; }
 
 .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; font-size: 12px; color: var(--text3); }

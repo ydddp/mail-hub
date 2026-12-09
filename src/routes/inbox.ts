@@ -6,7 +6,7 @@ import { dispatch, getDomainAtLevel } from '../dispatcher.js';
 import { registry } from '../providers/registry.js';
 import { rateLimiter } from '../rate-limiter.js';
 import { extractCodes } from '../code-extractor.js';
-import { allRows, BLOCK_DOMAIN_SQL, bumpServiceReported, getDb, getRow, getSetting, insertDomainBlock, logActivity, OUTLOOK_AUTH_EMAIL_SQL } from '../db.js';
+import { allRows, BLOCK_DOMAIN_SQL, bumpServiceReported, getDb, getRow, getSetting, insertDomainBlock, logActivity, OUTLOOK_AUTH_EMAIL_SQL, type ReportOutcome } from '../db.js';
 import { isMessageWithinInboxLifetime, parseInboxTimestamp, parseStoredInbox, releaseClosedYydsInbox, releaseInboxResources, rowToInboxData, type StoredInboxRow } from '../inbox-lifecycle.js';
 import type { MailboxScanControl, MailboxScanMeta, Message, MessageDetail } from '../providers/base.js';
 import { MESSAGE_RECIPIENTS, PROVIDER } from '../providers/base.js';
@@ -661,10 +661,61 @@ inboxRoutes.delete('/inbox/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+function parseReportOutcome(body: Record<string, unknown>): { outcome?: ReportOutcome; error?: string } {
+  const rawOutcome = body.outcome;
+  if (rawOutcome !== undefined && rawOutcome !== null && rawOutcome !== '') {
+    if (rawOutcome !== 'success' && rawOutcome !== 'fail' && rawOutcome !== 'discard') {
+      return { error: 'outcome must be one of: success, fail, discard' };
+    }
+    if (body.success !== undefined) {
+      if (typeof body.success !== 'boolean') {
+        return { error: 'success must be a boolean' };
+      }
+      if ((body.success && rawOutcome !== 'success') || (!body.success && rawOutcome === 'success')) {
+        return { error: 'outcome conflicts with success' };
+      }
+    }
+    return { outcome: rawOutcome };
+  }
+  if (body.success !== undefined && typeof body.success !== 'boolean') {
+    return { error: 'success must be a boolean' };
+  }
+  return { outcome: body.success ? 'success' : 'fail' };
+}
+
+function recordUsedService(
+  db: Database.Database,
+  table: 'outlook_accounts' | 'icloud_addresses',
+  keyCol: 'email' | 'hme',
+  keyVal: string,
+  svc: string,
+): boolean {
+  return db.transaction(() => {
+    const row = getRow<{ used_services: string }>(db, `SELECT used_services FROM ${table} WHERE ${keyCol} = ?`, keyVal);
+    if (!row) return false;
+    let used: string[] = [];
+    try {
+      const parsed = JSON.parse(row.used_services);
+      if (Array.isArray(parsed)) used = parsed.filter((v): v is string => typeof v === 'string');
+    } catch (error) {
+      log.warn(`failed to parse ${table} used_services`, { key: keyVal, error });
+    }
+    if (!used.includes(svc)) {
+      used.push(svc);
+      db.prepare(`UPDATE ${table} SET used_services = ? WHERE ${keyCol} = ?`).run(JSON.stringify(used), keyVal);
+    }
+    return true;
+  })();
+}
+
 inboxRoutes.post('/inbox/:id/report', async (c) => {
   const id = c.req.param('id');
-  const body = await c.req.json().catch(() => ({}));
-  const success: boolean = body.success ?? false;
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+  const parsedOutcome = parseReportOutcome(body);
+  if (parsedOutcome.error || !parsedOutcome.outcome) {
+    return c.json({ error: parsedOutcome.error || 'Invalid outcome' }, 400);
+  }
+  const outcome = parsedOutcome.outcome;
   // Runtime guard: the type annotation is erased, and a non-string `service`
   // from an API client must not reach .trim() / SQL binding.
   const service: string | undefined = typeof body.service === 'string' ? body.service : undefined;
@@ -680,35 +731,43 @@ inboxRoutes.post('/inbox/:id/report', async (c) => {
   // used_services and service_stats all key off one name — an auto-block
   // inserted under a padded name would be invisible to the dispatcher lookup.
   const svc = service?.trim() || targetService || undefined;
+  if (outcome === 'discard' && !svc) {
+    return c.json({ error: 'service is required when discarding an inbox' }, 400);
+  }
   const domain = address.split('@')[1];
 
-  // Opt-in: only a success records the service by default. used_services is a
-  // permanent, irreversible blacklist for that account/service pair, so a
-  // failure — which is often transient (rate limit, upstream hiccup) — must not
-  // burn a paid account unless the operator explicitly turns this on.
-  const shouldRecordService = success || getSetting('outlook_record_fail_service') === '1';
-
-  if (svc && providerName === PROVIDER.OUTLOOK && shouldRecordService) {
-    // used_services is keyed on the ACCOUNT email. An alias inbox's address is
-    // `local+tag@domain`, which matches no account row — looking it up verbatim
-    // would silently no-op and leave the anti-reuse blacklist unwritten. Read
-    // the account identity from auth_data, falling back to the stripped address
-    // for rows predating that field.
-    const email = accountEmailForInbox(db, c, id, address);
-    const account = getRow<{ used_services: string }>(db, `SELECT used_services FROM outlook_accounts WHERE email = ?`, email);
-    if (account) {
-      let used: string[] = [];
-      try { used = JSON.parse(account.used_services) as string[]; } catch (error) {
-        log.warn('failed to parse Outlook used_services', { email, error: error });
-      }
-      if (!used.includes(svc)) {
-        used.push(svc);
-        db.prepare(`UPDATE outlook_accounts SET used_services = ? WHERE email = ?`).run(JSON.stringify(used), email);
-      }
+  const recordPoolService = (): boolean => {
+    if (!svc) return false;
+    if (providerName === PROVIDER.OUTLOOK) {
+      // used_services is keyed on the ACCOUNT email. An alias inbox's address is
+      // `local+tag@domain`, which matches no account row — looking it up verbatim
+      // would silently no-op and leave the anti-reuse blacklist unwritten.
+      const email = accountEmailForInbox(db, c, id, address);
+      return recordUsedService(db, 'outlook_accounts', 'email', email, svc);
     }
+    if (providerName === PROVIDER.ICLOUD) {
+      return recordUsedService(db, 'icloud_addresses', 'hme', address, svc);
+    }
+    return false;
+  };
+
+  if (outcome === 'discard') {
+    const excluded = recordPoolService();
+    bumpServiceReported(svc!, 'discard');
+    logActivity('amber', `Discarded ${address} (${providerName}, ${svc})`);
+    return c.json({ ok: true, action: 'discarded', excluded });
   }
 
-  if (svc) bumpServiceReported(svc, success);
+  const success = outcome === 'success';
+  // Opt-in: only a success (or explicit discard) records the service by default.
+  // used_services is a permanent blacklist for that account/service pair, so a
+  // transient failure must not burn a paid account unless the operator opts in.
+  const shouldRecordService = success || (providerName === PROVIDER.OUTLOOK && getSetting('outlook_record_fail_service') === '1');
+  if (shouldRecordService) {
+    recordPoolService();
+  }
+
+  if (svc) bumpServiceReported(svc, outcome);
 
   if (success) {
     db.prepare(

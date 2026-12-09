@@ -12,7 +12,7 @@ let _allServices = [];
 
 async function loadServices() {
   if (!_isAdmin) return;
-  renderLoading('svc-list', 8);
+  renderLoading('svc-list', 9);
   try {
     const data = await api('/services');
     const s = data.summary || {};
@@ -20,6 +20,7 @@ async function loadServices() {
     setCount(document.getElementById('svc-total'), s.totalServices ?? null);
     setCount(document.getElementById('svc-inboxes'), s.totalInboxes ?? null);
     setCount(document.getElementById('svc-failures'), s.totalFailures ?? null);
+    setCount(document.getElementById('svc-discards'), s.totalDiscards ?? null);
     setCount(document.getElementById('svc-blocks'), s.totalBlocks ?? null);
     _allServices = data.services || [];
     delete _pageState['svc'];
@@ -35,11 +36,12 @@ function renderServiceList(rows) {
       <td class="cell-end"><span class="tone-ok">${s.activeInboxes}</span></td>
       <td class="cell-end"><span class="${s.successCount > 0 ? 'tone-ok' : 'text-3'}">${s.successCount ?? 0}</span></td>
       <td class="cell-end"><span class="${s.failCount > 0 ? 'tone-bad' : 'text-3'}">${s.failCount}</span></td>
+      <td class="cell-end"><span class="${(s.discardCount ?? 0) > 0 ? 'tone-warn' : 'text-3'}">${s.discardCount ?? 0}</span></td>
       <td class="cell-end"><span class="${s.blockCount > 0 ? 'tone-warn' : 'text-3'}">${s.blockCount}</span></td>
       <td class="time">${fmtTime(s.lastUsed, 'date')}</td>
       <td>${iconBtn('info', t('common.detail'), on('click', 'loadServiceDetail', s.name), 'blue')}</td>
     </tr>
-  `).join('') : emptyStateRow(8, t('svc.empty'));
+  `).join('') : emptyStateRow(9, t('svc.empty'));
 }
 
 function filterServices() {
@@ -64,6 +66,7 @@ async function loadServiceDetail(name) {
           created: `<span class="fw-medium">${st.totalInboxes}</span>`,
           success: `<span class="tone-ok">${st.successCount}</span>`,
           failed: `<span class="tone-bad">${st.failCount}</span>`,
+          discarded: `<span class="tone-warn">${st.discardCount ?? 0}</span>`,
           first: `<span class="time">${fmtTime(st.firstUsed, 'date')}</span>`,
         })}</div>` : '';
     area.innerHTML = `

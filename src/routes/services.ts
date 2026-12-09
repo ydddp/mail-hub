@@ -14,6 +14,7 @@ type ServiceEntry = {
   activeInboxes: number;
   successCount: number;
   failCount: number;
+  discardCount: number;
   blockCount: number;
   firstUsed: string | null;
   lastUsed: string | null;
@@ -23,8 +24,8 @@ serviceRoutes.get('/services', (c) => {
   const db = getDb();
 
   // Durable cumulative counters — survive the retention purge of inboxes/fail_log.
-  const statRows = allRows<{ name: string; inbox_count: number; success_count: number; fail_count: number; first_used_at: string | null; last_used_at: string | null }>(db, `
-    SELECT name, inbox_count, success_count, fail_count, first_used_at, last_used_at FROM service_stats
+  const statRows = allRows<{ name: string; inbox_count: number; success_count: number; fail_count: number; discard_count: number; first_used_at: string | null; last_used_at: string | null }>(db, `
+    SELECT name, inbox_count, success_count, fail_count, discard_count, first_used_at, last_used_at FROM service_stats
   `);
 
   // Live view over still-retained inboxes (active counts only exist here).
@@ -48,6 +49,7 @@ serviceRoutes.get('/services', (c) => {
       activeInboxes: 0,
       successCount: s.success_count,
       failCount: s.fail_count,
+      discardCount: s.discard_count,
       blockCount: blockMap.get(s.name) || 0,
       firstUsed: s.first_used_at,
       lastUsed: s.last_used_at,
@@ -67,6 +69,7 @@ serviceRoutes.get('/services', (c) => {
         activeInboxes: r.active_inboxes || 0,
         successCount: 0,
         failCount: 0,
+        discardCount: 0,
         blockCount: blockMap.get(r.name) || 0,
         firstUsed: null,
         lastUsed: r.last_used,
@@ -78,10 +81,11 @@ serviceRoutes.get('/services', (c) => {
 
   const totalInboxes = services.reduce((s, r) => s + r.totalInboxes, 0);
   const totalFailures = services.reduce((s, r) => s + r.failCount, 0);
+  const totalDiscards = services.reduce((s, r) => s + r.discardCount, 0);
   const totalBlocks = blockRows.reduce((s, r) => s + r.block_count, 0);
 
   return c.json({
-    summary: { totalServices: services.length, totalInboxes, totalFailures, totalBlocks },
+    summary: { totalServices: services.length, totalInboxes, totalFailures, totalDiscards, totalBlocks },
     services: services.map((row) => utcFields(row, 'firstUsed', 'lastUsed')),
   });
 });
@@ -90,9 +94,9 @@ serviceRoutes.get('/services/:name', (c) => {
   const name = decodeURIComponent(c.req.param('name'));
   const db = getDb();
 
-  const stats = getRow<{ inbox_count: number; success_count: number; fail_count: number; first_used_at: string | null; last_used_at: string | null }>(
+  const stats = getRow<{ inbox_count: number; success_count: number; fail_count: number; discard_count: number; first_used_at: string | null; last_used_at: string | null }>(
     db,
-    `SELECT inbox_count, success_count, fail_count, first_used_at, last_used_at FROM service_stats WHERE name = ?`,
+    `SELECT inbox_count, success_count, fail_count, discard_count, first_used_at, last_used_at FROM service_stats WHERE name = ?`,
     name,
   );
 
@@ -114,6 +118,7 @@ serviceRoutes.get('/services/:name', (c) => {
       totalInboxes: stats.inbox_count,
       successCount: stats.success_count,
       failCount: stats.fail_count,
+      discardCount: stats.discard_count,
       firstUsed: toUtcIso(stats.first_used_at),
       lastUsed: toUtcIso(stats.last_used_at),
     } : null,

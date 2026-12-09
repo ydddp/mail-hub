@@ -235,6 +235,20 @@ async function obtainAccessToken(context: OutlookCredentialContext): Promise<str
   return commitRefreshedToken(context, await fetchOAuthToken(context));
 }
 
+async function obtainAccessTokenForRead(context: OutlookCredentialContext): Promise<string> {
+  try {
+    return await obtainAccessToken(context);
+  } catch (e) {
+    if (e instanceof OAuthRejectedError) {
+      evictCachedToken(context.clientId, context.refreshToken);
+      // Generation-fenced CAS: a stale read must never overwrite credentials
+      // already replaced by a concurrent OAuth re-authorization or rotation.
+      updateCredentialAccount(context, "token_status = 'invalid', last_checked_at = datetime('now')");
+    }
+    throw e;
+  }
+}
+
 async function fetchMailsGraph(accessToken: string, folderUrl: string, count = 20): Promise<GraphMessage[]> {
   const params = new URLSearchParams({
     $top: String(count),
@@ -405,7 +419,7 @@ function aliasRecipientOf(inbox: InboxData): string | undefined {
  */
 async function withAccessToken<T>(context: OutlookCredentialContext, run: (token: string) => Promise<T>, control?: Pick<MailboxScanControl, 'run' | 'checkpoint'>): Promise<T> {
   const awaited = <R>(operation: () => Promise<R>) => control ? control.run(operation) : operation();
-  const accessToken = await awaited(() => obtainAccessToken(context));
+  const accessToken = await awaited(() => obtainAccessTokenForRead(context));
   try {
     assertCurrentCredentials(context);
     const result = await awaited(() => run(accessToken));
@@ -416,7 +430,7 @@ async function withAccessToken<T>(context: OutlookCredentialContext, run: (token
     assertCurrentCredentials(context);
     if (!(e instanceof MailApiRejectedError) && !isImapAuthenticationError(e)) throw e;
     evictCachedToken(context.clientId, context.refreshToken);
-    const token = await awaited(() => obtainAccessToken(context));
+    const token = await awaited(() => obtainAccessTokenForRead(context));
     assertCurrentCredentials(context);
     const result = await awaited(() => run(token));
     assertCurrentCredentials(context);
@@ -559,7 +573,7 @@ export async function fetchAccountMailboxPage(email: string, adminKey: string, l
   const deadline = Date.now() + 30_000;
   let initialApi = normalizeApiType(context.apiType) || 'graph';
   const imapCreds = async (control: HistoryReadControl) => {
-    const token = await control.run(() => obtainAccessToken(context));
+    const token = await control.run(() => obtainAccessTokenForRead(context));
     assertCurrentCredentials(context);
     return outlookImapCreds(email, token, getSetting('proxy_url') || config.proxyUrl);
   };
@@ -608,7 +622,7 @@ export async function fetchAccountMailboxPage(email: string, adminKey: string, l
         .sort((a, b) => (parseTimestamp(b.receivedAt) || 0) - (parseTimestamp(a.receivedAt) || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     });
     if (context.apiType) await withAccessToken(context, readPage, control);
-    else await readPage(await control.run(() => obtainAccessToken(context)));
+    else await readPage(await control.run(() => obtainAccessTokenForRead(context)));
   });
   const prepare = (state: OutlookHistoryState, control: HistoryReadControl) => retainOwnRotation(state, async () => {
     if (state.apiType === 'imap') await checkOutlookImapHistoryGenerations(await imapCreds(control), state.folders, control);
@@ -655,8 +669,8 @@ export class OutlookProvider extends BaseProvider {
     let whereClauses = ALLOCABLE_ACCOUNT_WHERE;
     const params: unknown[] = [];
     if (opts?.for && !opts.alias) {
-      whereClauses += ` AND (used_services IS NULL OR used_services NOT LIKE ?)`;
-      params.push(`%"${opts.for.replace(/"/g, '\\"')}"%`);
+      whereClauses += ` AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(used_services) AND json_type(used_services) = 'array' THEN used_services ELSE '[]' END) WHERE value = ?)`;
+      params.push(opts.for);
     }
     const rows = allRows<{ domain: string }>(db,
       `SELECT DISTINCT SUBSTR(email, INSTR(email, '@') + 1) as domain
@@ -684,8 +698,8 @@ export class OutlookProvider extends BaseProvider {
     // record is still written on report, so a later PLAIN request for that
     // service still finds the account excluded.
     if (opts?.for && !opts.alias) {
-      whereClauses += ` AND (used_services IS NULL OR used_services NOT LIKE ?)`;
-      selectParams.push(`%"${opts.for.replace(/"/g, '\\"')}"%`);
+      whereClauses += ` AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(used_services) AND json_type(used_services) = 'array' THEN used_services ELSE '[]' END) WHERE value = ?)`;
+      selectParams.push(opts.for);
     }
     const params: unknown[] = [inboxId, ...selectParams];
 

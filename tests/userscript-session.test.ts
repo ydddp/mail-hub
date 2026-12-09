@@ -63,6 +63,11 @@ function fakeClient(recorded: Recorded, created: CreatedInbox = {
       recorded.reportUrl = `/api/inbox/${id}/report`;
       return { ok: true };
     },
+    reportDiscard: async (id, service): Promise<ReportResult> => {
+      recorded.reportBody = { id, service, outcome: 'discard' };
+      recorded.reportUrl = `/api/inbox/${id}/report`;
+      return { ok: true, action: 'discarded' };
+    },
     closeInbox: async () => ({ ok: true }),
   };
 }
@@ -622,5 +627,20 @@ describe('two tabs sharing one connection', () => {
     expect(result).toMatchObject({ action: 'already_reported' });
     expect(tabB!.state.reported).toBe(true);
     expect(calls.report).toBe(1);
+  });
+
+  it('reportDiscard sends outcome discard against the frozen service and prevents duplicate reporting', async () => {
+    const recorded: Recorded = { createBody: null, reportBody: null, reportUrl: null };
+    const session = newSession(recorded);
+    await session.createInbox({ service: 'discord.com', provider: null });
+    session.notePage({ url: 'https://other.example', service: 'other.example' });
+
+    const first = await session.reportDiscard();
+    expect(first).toMatchObject({ ok: true, action: 'discarded' });
+    expect(recorded.reportBody).toEqual({ id: 'inbox-1', service: 'discord.com', outcome: 'discard' });
+    expect(session.state.reported).toBe(true);
+
+    const second = await session.reportSuccess();
+    expect(second).toMatchObject({ action: 'already_reported' });
   });
 });
