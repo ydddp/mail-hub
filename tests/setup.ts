@@ -3,6 +3,7 @@ import { createTestDatabasePath, assertTestPath } from './helpers/test-storage.j
 import type Database from 'better-sqlite3';
 
 process.env.API_SECRET = 'admin-secret';
+process.env.INBOUND_MAIL_SECRET = 'inbound-secret';
 // Setup runs before the suite's static imports. Each suite gets a new file,
 // so a cached SQLite handle can never refer to a file another suite unlinks.
 process.env.DB_PATH = createTestDatabasePath();
@@ -21,6 +22,7 @@ const TABLES = [
   'creation_recoveries',
   'imap_ambiguous_leases',
   'inboxes',
+  'inbound_messages',
   'blocks',
   'provider_stats',
   'provider_config',

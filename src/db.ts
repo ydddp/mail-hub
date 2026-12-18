@@ -111,6 +111,7 @@ export const DEFAULT_SETTINGS = {
   retention_activity_days: '30',
   retention_faillog_days: '7',
   retention_inbox_days: '7',
+  retention_inbound_days: '2',
   proxy_url: '',
   batch_concurrency: '5',
   icloud_pool_enabled: '1',
@@ -192,6 +193,26 @@ CREATE TABLE IF NOT EXISTS inboxes (
   closed_at TEXT,
   status TEXT NOT NULL DEFAULT 'active'
 );
+
+-- Mail received through Cloudflare Email Routing. The envelope recipient is
+-- the ownership boundary; the raw MIME is parsed at ingestion and not kept.
+CREATE TABLE IF NOT EXISTS inbound_messages (
+  id TEXT PRIMARY KEY,
+  source_message_id TEXT,
+  recipient TEXT NOT NULL,
+  from_address TEXT NOT NULL DEFAULT '',
+  subject TEXT NOT NULL DEFAULT '',
+  excerpt TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL DEFAULT '',
+  html TEXT NOT NULL DEFAULT '',
+  received_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS inbound_messages_source_recipient
+  ON inbound_messages(recipient, source_message_id)
+  WHERE source_message_id IS NOT NULL AND source_message_id != '';
+CREATE INDEX IF NOT EXISTS inbound_messages_recipient_received
+  ON inbound_messages(recipient, received_at DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS blocks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -120,6 +120,10 @@ function assertUnambiguousAddress(inbox: InboxData): void {
   }
 }
 
+export function assertImapInboxReadable(inbox: InboxData): void {
+  assertUnambiguousAddress(inbox);
+}
+
 export class ImapProvider extends BaseProvider {
   meta = {
     name: PROVIDER.IMAP,

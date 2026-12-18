@@ -4,6 +4,9 @@ export interface AppConfig {
   port: number;
   host: string;
   apiSecret: string;
+  inboundMailSecret: string;
+  inboundMailLocalOnly: boolean;
+  inboundMailLocalOnlyDomains: string[];
   dbPath: string;
   proxyUrl: string;
   outlookOAuthClientId: string;
@@ -32,11 +35,18 @@ function parseNumber(value: string | undefined, defaultValue: number): number {
   return Number(value);
 }
 
+function parseDomainList(value: string | undefined): string[] {
+  return (value || '').split(',').map((domain) => domain.trim().toLowerCase()).filter(Boolean);
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
   return {
     port: parseInt(env.PORT || '3100', 10),
     host: env.HOST || '0.0.0.0',
     apiSecret: env.API_SECRET || '',
+    inboundMailSecret: env.INBOUND_MAIL_SECRET || '',
+    inboundMailLocalOnly: parseBoolean(env.INBOUND_MAIL_LOCAL_ONLY, false),
+    inboundMailLocalOnlyDomains: parseDomainList(env.INBOUND_MAIL_LOCAL_ONLY_DOMAINS),
     dbPath: env.DB_PATH || './data/mail.db',
     proxyUrl: env.PROXY_URL || '',
     outlookOAuthClientId: env.OUTLOOK_OAUTH_CLIENT_ID || '',
@@ -47,6 +57,12 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     requestLogSampleRate: parseNumber(env.REQUEST_LOG_SAMPLE_RATE, 0),
     requestLogSlowMs: parseNumber(env.REQUEST_LOG_SLOW_MS, 1000),
   };
+}
+
+export function isInboundMailLocalOnly(address: string): boolean {
+  if (config.inboundMailLocalOnly) return true;
+  const at = address.lastIndexOf('@');
+  return at >= 0 && config.inboundMailLocalOnlyDomains.includes(address.slice(at + 1).trim().toLowerCase());
 }
 
 export function validateConfig(appConfig: AppConfig): ConfigValidationResult {
@@ -86,6 +102,10 @@ export function validateConfig(appConfig: AppConfig): ConfigValidationResult {
 
   if (!appConfig.apiSecret) {
     warnings.push('API_SECRET is empty; all API routes will run with admin access');
+  }
+
+  if (!appConfig.inboundMailSecret) {
+    warnings.push('INBOUND_MAIL_SECRET is empty; inbound mail ingestion is disabled');
   }
 
   return { errors, warnings };

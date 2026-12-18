@@ -8,15 +8,18 @@ import { rateLimiter } from '../rate-limiter.js';
 import { extractCodes } from '../code-extractor.js';
 import { allRows, BLOCK_DOMAIN_SQL, bumpServiceReported, getDb, getRow, getSetting, insertDomainBlock, logActivity, OUTLOOK_AUTH_EMAIL_SQL, type ReportOutcome } from '../db.js';
 import { isMessageWithinInboxLifetime, parseInboxTimestamp, parseStoredInbox, releaseClosedYydsInbox, releaseInboxResources, rowToInboxData, type StoredInboxRow } from '../inbox-lifecycle.js';
-import type { MailboxScanControl, MailboxScanMeta, Message, MessageDetail } from '../providers/base.js';
+import type { BaseProvider, MailboxScanControl, MailboxScanMeta, Message, MessageDetail } from '../providers/base.js';
 import { MESSAGE_RECIPIENTS, PROVIDER } from '../providers/base.js';
 import { stripPlusTag } from '../providers/outlook.js';
+import { assertImapInboxReadable } from '../providers/imap.js';
 import { canonicalBlockDomain, foldAsciiCase } from '../mail-address.js';
 import { currentReadBudget, readDelay, runReadOperation, withReadBudget } from '../read-budget.js';
 import type { AdminEnv } from './admin.js';
 import { createLogger } from '../logger.js';
 import { errorMessage, httpStatus, ImapAddressConflictError, InvalidImapUsernameError, MessageNotFoundError, retryAfterHeader } from '../errors.js';
 import { parseClampedInt } from '../utils.js';
+import { isInboundMailLocalOnly } from '../config.js';
+import { getInboundMessage, listInboundMessages } from '../inbound-mail.js';
 
 const log = createLogger('inbox-route');
 
@@ -149,6 +152,44 @@ async function readProvider<T>(providerName: string, read: () => Promise<T>): Pr
   return runReadOperation({}, read);
 }
 
+function localInboundMessages(row: InboxDataRow): Message[] | undefined {
+  if (row.provider !== PROVIDER.IMAP) return undefined;
+  assertImapInboxReadable(rowToInboxData(row));
+  const localOnly = isInboundMailLocalOnly(row.address);
+  try {
+    const messages = listInboundMessages(row.address);
+    // During migration, an empty local mailbox falls back to IMAP. Once the
+    // Cloudflare Worker is live and local-only mode is enabled for this domain,
+    // an empty result is authoritative and must not touch Gmail.
+    return localOnly || messages.length > 0 ? messages : undefined;
+  } catch (error) {
+    if (localOnly) throw new MessageNotFoundError();
+    return undefined;
+  }
+}
+
+async function readMessages(providerName: string, provider: BaseProvider, row: InboxDataRow): Promise<Message[]> {
+  const local = localInboundMessages(row);
+  if (local) return local;
+  return readProvider(providerName, () => provider.getMessages(rowToInboxData(row)));
+}
+
+async function readMessage(providerName: string, provider: BaseProvider, row: InboxDataRow, messageId: string): Promise<MessageDetail> {
+  if (providerName === PROVIDER.IMAP) {
+    assertImapInboxReadable(rowToInboxData(row));
+    const localOnly = isInboundMailLocalOnly(row.address);
+    try {
+      const local = getInboundMessage(row.address, messageId);
+      if (local) return local;
+    } catch (error) {
+      if (localOnly) throw new MessageNotFoundError();
+    }
+    // Local-only mode must never turn an old/guessed ID into a Gmail read.
+    if (localOnly || messageId.startsWith('inbound:')) throw new MessageNotFoundError();
+  }
+  return readProvider(providerName, () => provider.getMessage(rowToInboxData(row), messageId));
+}
+
 function pollRateLimitResponse(c: AppContext, e: PollRateLimitError, scan?: Record<string, unknown>) {
   return c.json({
     error: e.message,
@@ -279,9 +320,8 @@ inboxRoutes.get('/inbox/:id/messages', async (c) => {
     }, 400);
   }
 
-  const inbox = rowToInboxData(row);
   try {
-    const messages = await readProvider(providerName, () => provider.getMessages(inbox));
+    const messages = await readMessages(providerName, provider, row);
     const current = getInboxRow<InboxDataRow>(c, id, INBOX_READ_COLUMNS);
     if (!current) return c.json({ error: 'Inbox not found' }, 404);
     const own = messages.map(utcMessage).filter((m) => isMessageWithinInboxLifetime(m.receivedAt, current));
@@ -310,7 +350,7 @@ inboxRoutes.get('/inbox/:id/messages/:mid', async (c) => {
   if (!provider) return c.json({ error: `Provider '${providerName}' not available` }, 500);
 
   try {
-    const message = utcMessage(await readProvider(providerName, () => provider.getMessage(rowToInboxData(row), mid)));
+    const message = utcMessage(await readMessage(providerName, provider, row, mid));
     const current = getInboxRow<InboxDataRow>(c, id, INBOX_READ_COLUMNS);
     if (!current) return c.json({ error: 'Inbox not found' }, 404);
     // The id came from a listing we already filtered, but ids are guessable on
@@ -529,8 +569,7 @@ inboxRoutes.get('/inbox/:id/code', async (c) => {
     }
     let messages: Message[];
     try {
-      const inbox = rowToInboxData(row);
-      messages = await readProvider(providerName, () => provider.getMessages(inbox));
+      messages = await readMessages(providerName, provider, row);
     } catch (e) {
       row = getInboxRow<InboxDataRow>(c, id, INBOX_READ_COLUMNS);
       if (!row) return c.json({ error: 'Inbox not found' }, 404);
@@ -559,8 +598,7 @@ inboxRoutes.get('/inbox/:id/code', async (c) => {
         if (Date.now() >= deadline) break;
         let polled: Message[] | undefined;
         try {
-          const inbox = rowToInboxData(row);
-          polled = await readProvider(providerName, () => provider.getMessages(inbox));
+          polled = await readMessages(providerName, provider, row);
           lastPollFailure = undefined;
         } catch (error) {
           lastPollFailure = { error };
@@ -585,8 +623,7 @@ inboxRoutes.get('/inbox/:id/code', async (c) => {
     const latest = messages[0];
     let detail: MessageDetail;
     try {
-      const inbox = rowToInboxData(row);
-      detail = await readProvider(providerName, () => provider.getMessage(inbox, latest.id));
+      detail = await readMessage(providerName, provider, row, latest.id);
     } catch (error) {
       row = getInboxRow<InboxDataRow>(c, id, INBOX_READ_COLUMNS);
       if (!row) return c.json({ error: 'Inbox not found' }, 404);

@@ -1,0 +1,21 @@
+name = "mail-hub-inbound"
+main = "mail-hub-inbound.js"
+compatibility_date = "2026-12-17"
+
+# Configure one Worker for all production root domains. Wrangler will create
+# or reconcile the Email Routing catch-all rules for these addresses.
+addresses = [
+  "*@amber-invoice.com",
+  "*@basilcalendar.com",
+  "*@cedarparcel.com",
+  "*@copper-notebook.com",
+  "*@juniper-route.com",
+  "*@mailhubapp.com",
+  "*@orbitpantry24.com",
+  "*@orchardbrief365.com",
+  "*@ydddp.cc",
+]
+
+[vars]
+MAIL_HUB_INGEST_URL = "https://mail.example.com/internal/inbound-mail"
+# Set the secret with: wrangler secret put MAIL_HUB_INGEST_SECRET

@@ -35,6 +35,8 @@ import { httpStatus, jsonStatus } from './errors.js';
 import { loadPublicBundle, registerAssetRoutes, type PublicBundle } from './static-assets.js';
 import { loadUserscript, registerUserscriptRoute } from './userscript-route.js';
 import { requestLogger } from './request-logger.js';
+import { inboundRoutes } from './routes/inbound.js';
+import { purgeInboundMessages } from './inbound-mail.js';
 
 const log = createLogger('cleanup');
 
@@ -640,6 +642,20 @@ export function createApp(): Hono<AdminEnv> {
     return c.text(LLMS_TXT.replace('https://mail.example.com', baseUrl));
   });
 
+  app.use('/internal/inbound-mail', async (c, next) => {
+    if (!config.inboundMailSecret) return c.json({ error: 'Inbound mail ingestion is not configured' }, 503);
+    const suppliedSecret = c.req.header('X-Mail-Hub-Secret') || '';
+    if (!suppliedSecret || !secureCompare(suppliedSecret, config.inboundMailSecret)) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+    return next();
+  });
+
+  // The inbound route authenticates before reading this potentially large body.
+  // Keep it outside the generic body middleware so an unauthenticated caller
+  // cannot make the server buffer an SMTP payload first.
+  app.route('/internal', inboundRoutes);
+
   // Authentication must stay the first /api/* middleware to touch the request
   // body: anything reading it earlier lets anonymous callers make us buffer it.
   app.use('/api/*', async (c, next) => {
@@ -797,6 +813,7 @@ export async function cleanupExpired(): Promise<void> {
     const retentionInboxDays = Math.max(1, parseInt(getSetting('retention_inbox_days', DEFAULT_SETTINGS.retention_inbox_days), 10) || 7);
     const retentionFailLogDays = Math.max(1, parseInt(getSetting('retention_faillog_days', DEFAULT_SETTINGS.retention_faillog_days), 10) || 7);
     const retentionActivityDays = Math.max(1, parseInt(getSetting('retention_activity_days', DEFAULT_SETTINGS.retention_activity_days), 10) || 30);
+    const retentionInboundDays = Math.max(1, parseInt(getSetting('retention_inbound_days', DEFAULT_SETTINGS.retention_inbound_days), 10) || 2);
 
     // 1. Close expired inboxes and release their pool resources immediately,
     //    so Outlook accounts / YYDS slots return to the pool at expiry time
@@ -878,9 +895,11 @@ export async function cleanupExpired(): Promise<void> {
     // 3. Retention purges + 4. Orphan reaping in a single WAL transaction.
     let reapedOutlook = 0;
     let reapedIcloud = 0;
+    let purgedInbound = 0;
     db.transaction(() => {
       db.prepare(`DELETE FROM fail_log WHERE datetime(reported_at) < datetime('now', ?)`).run(`-${retentionFailLogDays} days`);
       db.prepare(`DELETE FROM activity_log WHERE datetime(created_at) < datetime('now', ?)`).run(`-${retentionActivityDays} days`);
+      purgedInbound = purgeInboundMessages(retentionInboundDays);
       // SRP sessions live five minutes; a day of grace keeps failures readable
       // for post-mortem, after which the rows are pure accumulation.
       db.prepare(`DELETE FROM icloud_auth_sessions WHERE datetime(expires_at) < datetime('now', '-1 day')`).run();
@@ -905,6 +924,9 @@ export async function cleanupExpired(): Promise<void> {
     }
     if (reapedIcloud > 0) {
       log.info('released orphaned iCloud addresses', { count: reapedIcloud });
+    }
+    if (purgedInbound > 0) {
+      log.info('purged inbound messages', { count: purgedInbound });
     }
 
     // 5. Daily Outlook token check. 'unknown' (network/throttle/5xx) must never
