@@ -72,7 +72,7 @@ Response 200:
 ```json
 {
   "status": "ok",
-  "version": "0.15.0",
+  "version": "0.18.0",
   "startedAt": "2025-01-01T00:00:00Z",
   "uptime": 3600,
   "db": "connected"
@@ -2284,12 +2284,12 @@ return `422 {"error":"Backup verification failed"}` without native file details.
 **Response 200**:
 ```json
 {
-  "version": "0.15.0",
+  "version": "0.18.0",
   "uptime": 3600,
   "dbPath": "/app/data/mail.db",
-  "dbSize": "1.2 MB",
-  "backupEnabled": true,
-  "backupIntervalHours": 24
+  "dbSize": 1258291,
+  "backupEnabled": "1",
+  "backupIntervalHours": "24"
 }
 ```
 
@@ -2300,7 +2300,7 @@ Queries the Mail Hub GitHub repository for the highest stable `vX.Y.Z` tag and c
 **Response 200**:
 ```json
 {
-  "currentVersion": "0.15.0",
+  "currentVersion": "0.18.0",
   "latestVersion": "0.15.0",
   "updateAvailable": false,
   "checkedAt": "2026-07-17T00:00:00.000Z",
@@ -2308,7 +2308,7 @@ Queries the Mail Hub GitHub repository for the highest stable `vX.Y.Z` tag and c
 }
 ```
 
-The GitHub REST query follows tag pagination. If anonymous REST access is rate-limited, the endpoint falls back to GitHub's recent tag Atom feed and returns `"source": "github-feed"`; a no-update result from that fallback is best-effort because the feed exposes a finite recent window. GitHub request failures return `502`.
+A deployment from the default branch can be ahead of the latest release tag, as in this example. The GitHub REST query follows tag pagination. If anonymous REST access is rate-limited, the endpoint falls back to GitHub's recent tag Atom feed and returns `"source": "github-feed"`; a no-update result from that fallback is best-effort because the feed exposes a finite recent window. GitHub request failures return `502`.
 
 ---
 
