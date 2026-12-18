@@ -63,7 +63,7 @@ function attachSortable(container, onReorder) {
       if (done) return;
       done = true;
       cleanup();
-      if (reorder) onReorder(from, to);
+      if (reorder && row.isConnected && row.parentElement === container) onReorder(from, to);
     };
     const commit = () => finish(true);
     // The list changed under the pointer; whatever was dragged no longer
@@ -78,7 +78,7 @@ function attachSortable(container, onReorder) {
     const release = (ev) => {
       if (ev.pointerId !== pointerId) return;
       unlisten();
-      if (!row.isConnected) { cancel(); return; }
+      if (!row.isConnected || ev.type === 'pointercancel') { cancel(); return; }
       row.classList.remove('lifted');
       if (prefersReducedMotion()) { commit(); return; }
       // Settle = the lift played backwards: slide to the slot, shadow fades out.

@@ -66,10 +66,15 @@ function updateProxySource() {
   }
 }
 
-function resetProxyUrl() {
-  document.getElementById('set-proxy-url').value = '';
+let _proxySave;
+async function resetProxyUrl() {
+  // Clicking reset also blurs the input, which can start a PATCH first.
+  if (_proxySave) await _proxySave.catch(() => {});
+  const field = document.getElementById('set-proxy-url');
+  if (field.disabled) return;
+  field.value = '';
   updateProxySource();
-  return saveSettings.call(document.getElementById('set-proxy-url'));
+  return saveSettings.call(field);
 }
 
 function renderShortcuts() {
@@ -109,7 +114,9 @@ async function saveSettings() {
       if (!confirmed) { showSetting(field, old); return; }
       if (key === 'retention_history_days') body.confirmHistoryFrom = old;
     }
-    const result = await api('/admin/settings', { method: 'PATCH', body: JSON.stringify(body) });
+    const pending = api('/admin/settings', { method: 'PATCH', body: JSON.stringify(body) });
+    if (key === 'proxy_url') _proxySave = pending;
+    const result = await pending;
     if (version !== _settingsVersion) return;
     _savedSettings[key] = result.settings[key];
     showSetting(field, _savedSettings[key]);
@@ -151,9 +158,9 @@ async function loadBackups() {
 
 async function verifyBackup(filename) {
   try {
-    const result = await api(`/admin/backups/${encodeURIComponent(filename)}/verify`, { method: 'POST' });
-    toast(result.ok ? t('toast.backup_verified') : t('toast.backup_invalid'), result.ok ? 'success' : 'error');
-  } catch (e) { toast(e.message, 'error'); }
+    await api(`/admin/backups/${encodeURIComponent(filename)}/verify`, { method: 'POST' });
+    toast(t('toast.backup_verified'));
+  } catch (e) { toast(e.status === 422 ? t('toast.backup_invalid') : e.message, 'error'); }
 }
 
 async function deleteBackup(filename) {
@@ -161,7 +168,7 @@ async function deleteBackup(filename) {
   try {
     await api(`/admin/backups/${encodeURIComponent(filename)}`, { method: 'DELETE' });
     toast(t('toast.backup_deleted'));
-    loadBackups();
+    await loadBackups();
   } catch (e) { toast(e.message, 'error'); }
 }
 

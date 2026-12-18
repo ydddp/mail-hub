@@ -45,7 +45,7 @@ function runAction(el, event, type) {
   const fn = ACTIONS[name];
   if (!fn) { console.error('No handler registered for', name); return undefined; }
   const key = el.getAttribute('data-key');
-  if (key) {
+  if (key && type === 'keydown') {
     if (event.key !== key) return undefined;
     event.preventDefault();
   }

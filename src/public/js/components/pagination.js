@@ -23,14 +23,15 @@ function paginateTable(key, allRows, renderFn, containerId) {
   _renderPager(key, containerId, allRows.length);
 }
 
-async function paginateRemote(key, fetchPage, renderFn, containerId, isCurrent = () => true) {
+async function paginateRemote(key, fetchPage, renderFn, containerId, isCurrent = () => true, requestedSize) {
   if (!isCurrent()) return;
-  const size = getPageSize();
   const st = _pageState[key] ||= { page: 1 };
+  // Keep the displayed offsets until the replacement page actually arrives.
+  const size = requestedSize ?? st.size ?? getPageSize();
   const request = st.request = (st.request || 0) + 1;
   const current = () => _pageState[key] === st && st.request === request && isCurrent();
   _pageCache[key] = { remote: true, fetchPage, renderFn, containerId, isCurrent };
-  let page = st.page;
+  let page = requestedSize ? 1 : st.page;
   try {
     let data = await fetchPage(page, size);
     if (!current()) return;
@@ -40,6 +41,7 @@ async function paginateRemote(key, fetchPage, renderFn, containerId, isCurrent =
       data = await fetchPage(page, size);
       if (!current()) return;
     }
+    st.size = size;
     st.page = st.displayed = data.page || page;
     st.total = data.total;
     renderFn(data.inboxes || data.rows || [], data);
@@ -55,7 +57,7 @@ async function paginateRemote(key, fetchPage, renderFn, containerId, isCurrent =
 function _renderPager(key, containerId, total) {
   const el = document.getElementById(containerId);
   if (!el) return;
-  const size = getPageSize();
+  const size = _pageState[key]?.size ?? getPageSize();
   const totalPages = Math.max(1, Math.ceil(total / size));
   if (total <= 10) { el.innerHTML = ''; return; }
   const p = _pageState[key]?.page || 1;
@@ -74,7 +76,8 @@ function _goPage(key, page) {
   if (!c) return;
   page = Number.isSafeInteger(page) ? page : 1;
   if (c.remote) {
-    const totalPages = Math.max(1, Math.ceil((_pageState[key]?.total || 0) / getPageSize()));
+    const size = _pageState[key]?.size ?? getPageSize();
+    const totalPages = Math.max(1, Math.ceil((_pageState[key]?.total || 0) / size));
     if (!_pageState[key]) _pageState[key] = { page: 1 };
     _pageState[key].page = Math.max(1, Math.min(page, totalPages));
     return paginateRemote(key, c.fetchPage, c.renderFn, c.containerId, c.isCurrent).catch(error => toast(error.message, 'error'));
@@ -90,8 +93,9 @@ function _changePageSize(n) {
   setPageSize(n);
   return Promise.all(Object.entries(_pageCache).map(([key, c]) => {
     if (!document.getElementById(c.containerId) || (c.remote && !c.isCurrent())) return;
+    if (c.remote) return paginateRemote(key, c.fetchPage, c.renderFn, c.containerId, c.isCurrent, n)
+      .catch(error => toast(error.message, 'error'));
     _pageState[key] = { page: 1 };
-    if (c.remote) return _goPage(key, 1);
     paginateTable(key, c.data, c.renderFn, c.containerId);
   }));
 }

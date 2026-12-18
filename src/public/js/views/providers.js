@@ -191,6 +191,7 @@ async function runDispatchPreview() {
 // Per-service rule editor, rendered inside the service detail panel.
 let _svcRule = null;
 let _svcLoad = 0;
+const _svcWrites = new Map();
 
 async function loadServiceDispatch(name) {
   const el = document.getElementById('svc-dispatch');
@@ -202,6 +203,7 @@ async function loadServiceDispatch(name) {
       const data = await api('/providers');
       _providerMeta = new Map((data.providers || []).filter(p => p.name).map(p => [p.name, p]));
     }
+    if (_svcWrites.has(name)) await _svcWrites.get(name).catch(() => {});
     const [rules, preview] = await Promise.all([api('/dispatch/rules'), api(`/dispatch/preview?for=${encodeURIComponent(name)}`)]);
     if (!current()) return;
     const own = (rules.rules || []).find(r => r.service === name);
@@ -257,20 +259,20 @@ function renderServiceDispatch() {
     </div>
     ${editor}
     <div class="dispatch-note">${esc(t('dispatch.preview_note'))}</div>`;
-  attachSortable(document.getElementById('svc-dispatch-list'), (from, to) => { moveItem(_svcRule.order, from, to); renderServiceDispatch(); });
+  attachSortable(document.getElementById('svc-dispatch-list'), (from, to) => {
+    if (r !== _svcRule || r.el.inert) return;
+    moveItem(r.order, from, to);
+    renderServiceDispatch();
+  });
 }
 
 async function setServiceDispatchMode(custom) {
   const r = _svcRule;
-  if (!r?.el.isConnected) return;
+  if (!r?.el.isConnected || r.el.inert) return;
   if (!custom) {
-    if (r.source === 'service') {
-      try {
-        await api(`/dispatch/rules/${encodeURIComponent(r.service)}`, { method: 'DELETE' });
-        toast(t('dispatch.svc_reset', { name: r.service }));
-      } catch (e) { toast(e.message, 'error'); return; }
-    }
-    if (r === _svcRule && r.el.isConnected) return loadServiceDispatch(r.service);
+    if (r.source === 'service') return writeServiceRule(r, { method: 'DELETE' });
+    r.custom = false;
+    renderServiceDispatch();
     return;
   }
   r.custom = true;
@@ -280,12 +282,20 @@ async function setServiceDispatchMode(custom) {
 
 async function saveServiceDispatch() {
   const r = _svcRule;
-  if (!r?.el.isConnected) return;
+  if (!r?.el.isConnected || r.el.inert) return;
+  return writeServiceRule(r, { method: 'PUT', body: JSON.stringify({ order: r.order, others: r.others }) });
+}
+
+async function writeServiceRule(r, options) {
+  r.el.inert = true;
   try {
-    await api(`/dispatch/rules/${encodeURIComponent(r.service)}`, { method: 'PUT', body: JSON.stringify({ order: r.order, others: r.others }) });
-    toast(t('dispatch.svc_saved', { name: r.service }));
+    const pending = api(`/dispatch/rules/${encodeURIComponent(r.service)}`, options);
+    _svcWrites.set(r.service, pending);
+    try { await pending; } finally { _svcWrites.delete(r.service); }
+    toast(t(options.method === 'PUT' ? 'dispatch.svc_saved' : 'dispatch.svc_reset', { name: r.service }));
     if (r === _svcRule && r.el.isConnected) await loadServiceDispatch(r.service);
   } catch (e) { toast(e.message, 'error'); }
+  finally { r.el.inert = false; }
 }
 
 async function setAutoDispatch(name, val) {
