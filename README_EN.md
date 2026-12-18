@@ -107,8 +107,14 @@ These are built into the code (not templates). Enable/disable, auto-dispatch par
 |----------|------|-------------|
 | Outlook | Account Pool | Import Outlook accounts with automatic Microsoft Graph, Outlook REST, or IMAP XOAUTH2 detection (including Thunderbird public OAuth tokens); complete missing authorization, 1:1 assignment, returned to pool on close; optional `+` sub-address alias; the account page separates recipient evidence from arrival windows and loads earlier mail |
 | YYDS Mail | API Key Pool | Import keys, round-robin rotation, 20,000 calls/day per key |
-| IMAP Domain Email | Account Pool | Connect your own domain via IMAP with catch-all; one mailbox backs many inboxes, with name-shaped generated addresses; leads the default dispatch order |
+| Domain Mail | Account Pool | Cloudflare Email Worker (local reads) or traditional IMAP, both using `provider: "imap"`; leads the default dispatch order |
 | iCloud Aliases | Address pool | Mints `@icloud.com` addresses through iCloud+ Hide My Email; they forward to your own mailbox and are sorted by recipient. Addresses are recycled, and a background task tops the pool up within Apple's rate limit |
+
+## Connect a mail domain
+
+Use a Cloudflare zone, a public HTTPS Mail Hub URL and an authenticated administrator (`API_SECRET`). Open **Domain Mail → Connect Worker**, enter the domain and check the suggested URL. Choose manual setup to copy the script, endpoint and one-time intake key into Cloudflare, or use a scoped API token to preview and approve the changes. Mail Hub does not store the token. Do not remove existing MX records without planning a migration.
+
+Send a message from another mailbox to the test address, verify receipt, then connect the domain. Multiple domains can share one Worker. Bulk import changes Mail Hub only; it does not deploy or test Cloudflare. Reroute mail before restoring IMAP. See the [admin API](docs/API.md#imap-domain-email-admin).
 
 ## Custom Providers
 

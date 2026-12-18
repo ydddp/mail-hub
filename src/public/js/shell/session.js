@@ -3,13 +3,14 @@ import { api, stopPoolJobPolling } from '../core/api.js';
 import { applyLang, t } from '../core/i18n.js';
 import { API } from '../core/util.js';
 import { clearCodeSession } from '../views/inboxes.js';
+import { resetWorkerSetup } from '../views/worker-setup.js';
 import { closeMobileMore, refreshMobileMoreChrome, refreshNavLabels } from './navigation.js';
 import { loadDashboard } from '../views/dashboard.js';
 // ─── Login / Logout ───
 // Whether the token is the admin secret; set by enterApp() and logout, read across the app.
 let _isAdmin = false;
 window.addEventListener('storage', event => {
-  if (event.key === 'token' || event.key === null) clearCodeSession();
+  if (event.key === 'token' || event.key === null) { clearCodeSession(); resetWorkerSetup(); }
 });
 async function doLogin(event) {
   if (event?.preventDefault) event.preventDefault();
@@ -33,6 +34,7 @@ async function doLogin(event) {
 }
 
 function doLogout() {
+  resetWorkerSetup();
   clearCodeSession();
   stopPoolJobPolling();
   localStorage.removeItem('token');

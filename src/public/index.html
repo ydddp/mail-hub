@@ -555,13 +555,33 @@ try {
         <div class="panel-header" data-on-click="toggleFoldPanel" data-args='["imap-config",{"$":"event"}]'>
           <div class="card-tabs" role="tablist">
             <span class="card-tab-ind" aria-hidden="true"></span>
-              <button class="card-tab" role="tab" data-tab="worker" data-on-click="selectConfigTab" data-args='["imap-config","worker"]'><span class="card-tab-label" data-i18n="imap.worker">Worker 域名</span></button>
+              <button class="card-tab" role="tab" data-tab="setup" data-on-click="selectConfigTab" data-args='["imap-config","setup"]'><span class="card-tab-label" data-i18n="ws.title">接入 Worker</span></button>
+              <button class="card-tab" role="tab" data-tab="worker" data-on-click="selectConfigTab" data-args='["imap-config","worker"]'><span class="card-tab-label" data-i18n="ws.bulk">批量导入域名</span></button>
               <button class="card-tab" role="tab" data-tab="add" data-on-click="selectConfigTab" data-args='["imap-config","add"]'><span class="card-tab-label" data-i18n="imap.add_account">添加 IMAP 账号</span></button>
           </div>
           <button class="fold-toggle" data-i18n-title="common.toggle" title="展开/收起" data-on-click="toggleFoldPanel" data-args='["imap-config"]'><span class="collapse-caret"></span></button>
         </div>
         <div class="fold-body">
-        <div class="config-pane fold-pad" role="tabpanel" data-pane="worker">
+        <div class="config-pane fold-pad" role="tabpanel" data-pane="setup" id="worker-setup">
+          <div id="ws-start">
+            <h3 data-i18n="ws.start">1 / 3　准备收件域名</h3>
+            <p class="form-hint" data-i18n="ws.intro">先接通一个域名。其他域名可以共用这个 Worker，不需要 Gmail。</p>
+            <div class="form-row">
+              <div class="form-group"><label for="ws-domain" data-i18n="ws.domain">收件域名</label><input id="ws-domain" placeholder="example.com" autocomplete="off" spellcheck="false"></div>
+              <div class="form-group wide"><label for="ws-origin" data-i18n="ws.origin">Mail Hub 公网地址</label><input id="ws-origin" type="url" placeholder="https://mail.example.com" spellcheck="false"></div>
+            </div>
+            <p class="form-hint" data-i18n="ws.requirements">域名应已托管在 Cloudflare。公网地址是浏览器打开 Mail Hub 的 HTTPS 网址，不是收件域名。</p>
+            <div class="pane-actions">
+              <span class="form-hint" data-i18n="ws.choose">自动接入需要临时 Token。自己操作则不需要提供 Token。</span>
+              <button class="btn" data-on-click="workerStep" data-args='["verify"]' id="ws-existing" hidden data-i18n="ws.existing">已配置，直接验收</button>
+              <button class="btn" data-on-click="workerStep" data-args='["manual"]' data-i18n="ws.manual">我自己配置</button>
+              <button class="btn btn-primary" data-on-click="workerStep" data-args='["auto"]' data-i18n="ws.auto">用 Token 自动接入</button>
+            </div>
+          </div>
+          <div id="ws-page" hidden></div>
+          <p class="field-hint" id="ws-feedback" role="status"></p>
+        </div>
+        <div class="config-pane fold-pad" role="tabpanel" data-pane="worker" hidden>
           <div class="form-group">
             <label for="worker-domains" data-i18n="imap.worker_label">导入或切换域名</label>
             <textarea class="textarea" id="worker-domains" rows="3" placeholder="example.org&#10;mail.example.net" spellcheck="false"></textarea>
@@ -599,7 +619,7 @@ try {
           </div>
         </div>
         <div class="table-wrap"><table>
-          <thead><tr><th><input type="checkbox" id="imap-check-all" data-on-change="toggleAllImap" data-args='[{"$":"checked"}]'></th><th data-i18n="common.domain">域名</th><th data-i18n="imap.delivery">收件方式</th><th data-i18n="imap.issuance">发号</th><th data-i18n="imap.connection">连接信息</th><th data-i18n="common.actions">操作</th></tr></thead>
+          <thead><tr><th><input type="checkbox" id="imap-check-all" data-on-change="toggleAllImap" data-args='[{"$":"checked"}]'></th><th data-i18n="common.domain">域名</th><th data-i18n="imap.delivery">收件方式</th><th data-i18n="imap.issuance">发号</th><th data-i18n="imap.connection">收件状态</th><th data-i18n="common.actions">操作</th></tr></thead>
           <tbody id="imap-account-list"></tbody>
         </table></div>
       </div>

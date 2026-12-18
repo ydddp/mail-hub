@@ -23,6 +23,7 @@ const TABLES = [
   'imap_ambiguous_leases',
   'inboxes',
   'inbound_messages',
+  'worker_ingest_key',
   'blocks',
   'provider_stats',
   'provider_config',

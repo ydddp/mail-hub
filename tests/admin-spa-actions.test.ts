@@ -40,6 +40,31 @@ describe('admin SPA actions', () => {
     await expect(api('/inbox/matching/code?selection=matching')).rejects.toMatchObject({ status, message: 'Mailbox unavailable' });
   });
 
+  it.each([
+    { delivery: 'worker', canRestoreImap: true, actions: ['restoreImap', 'deleteImapAccount'] },
+    { delivery: 'worker', canRestoreImap: false, actions: ['deleteImapAccount'] },
+    { delivery: 'imap', canRestoreImap: false, actions: ['importWorkerDomains', 'testImapAccount', 'deleteImapAccount'] },
+  ])('uses the shared issuance switch and icon-only domain actions: $actions', async ({ delivery, canRestoreImap, actions }) => {
+    const source = ['js/core/util.js', 'js/core/actions.js', 'js/views/imap.js']
+      .map(path => read(path).replace(/^(?:import|export) .*;\r?$/gm, '')).join('\n');
+    const table = { rows: [{}], innerHTML: '' };
+    await runInNewContext(source + '\nloadImapAccounts()', {
+      api: async () => ({ inboundConfigured: true, accounts: [{ id: 'one', domain: 'mail.test', status: 'active', delivery, canRestoreImap }] }),
+      t: (key: string) => key,
+      document: {
+        createElement: () => ({ get innerHTML() { return this.textContent; }, textContent: '' }),
+        getElementById: (id: string) => id === 'imap-account-list' ? table : { classList: { add() {}, remove() {} } },
+      },
+    });
+    expect(table.innerHTML).toMatch(/class="toggle"[^>]*><input [^>]*checked[^>]*data-on-change="setDomainStatus"/);
+    const buttons = [...table.innerHTML.matchAll(/<button ([^>]*)>([\s\S]*?)<\/button>/g)];
+    expect(buttons.map(b => b[1].match(/data-on-click="(\w+)"/)?.[1])).toEqual(actions);
+    for (const [, attrs, body] of buttons) {
+      expect(attrs).toMatch(/\bbtn-icon\b.*title="([^"]+)" aria-label="\1"/);
+      expect(body).toMatch(/^<svg [^>]+><.+<\/svg>$/);
+    }
+  });
+
   it('writes no inline event handler attributes', () => {
     const offenders: string[] = [];
     for (const path of sources) {

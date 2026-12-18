@@ -586,6 +586,10 @@ user's own infrastructure).
 #### IMAP Pool Management (admin only)
 
 GET    /api/imap/stats                  — Pool statistics (total, active)
+GET    /api/imap/worker-setup           — Setup instructions and script (requires authenticated admin)
+       Use Domain Mail → Connect Worker to configure Cloudflare manually or preview and approve one zone.
+       POST subpaths: /key (one-time secret), /preview (read only), /apply (confirmed changes),
+       /probe (test recipient arrival). Do not log request bodies or paste secrets into chat.
 GET    /api/imap/accounts               — List delivery modes and inboundConfigured (no secrets)
 POST   /api/imap/worker-domains         — Import or migrate 1–500 domains; does not change Cloudflare
        Body: { "domains": ["mydomain.com"], "active": true } (active applies to new domains only)
@@ -649,15 +653,6 @@ export function createApp(): Hono<AdminEnv> {
     c.header('Content-Type', 'text/plain; charset=utf-8');
     c.header('Cache-Control', 'public, max-age=3600');
     return c.text(LLMS_TXT.replace('https://mail.example.com', baseUrl));
-  });
-
-  app.use('/internal/inbound-mail', async (c, next) => {
-    if (!config.inboundMailSecret) return c.json({ error: 'Inbound mail ingestion is not configured' }, 503);
-    const suppliedSecret = c.req.header('X-Mail-Hub-Secret') || '';
-    if (!suppliedSecret || !secureCompare(suppliedSecret, config.inboundMailSecret)) {
-      return c.json({ error: 'Unauthorized' }, 401);
-    }
-    return next();
   });
 
   // The inbound route authenticates before reading this potentially large body.

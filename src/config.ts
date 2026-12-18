@@ -104,10 +104,6 @@ export function validateConfig(appConfig: AppConfig): ConfigValidationResult {
     warnings.push('API_SECRET is empty; all API routes will run with admin access');
   }
 
-  if (!appConfig.inboundMailSecret) {
-    warnings.push('INBOUND_MAIL_SECRET is empty; inbound mail ingestion is disabled');
-  }
-
   return { errors, warnings };
 }
 

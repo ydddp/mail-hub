@@ -24,6 +24,7 @@ WORKDIR /app
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY cloudflare/mail-hub-inbound.js ./cloudflare/mail-hub-inbound.js
 COPY --from=build /app/userscript/mail-hub.user.js ./userscript/mail-hub.user.js
 RUN mkdir -p /app/data
 ENV PORT=3100 HOST=0.0.0.0 DB_PATH=/app/data/mail.db

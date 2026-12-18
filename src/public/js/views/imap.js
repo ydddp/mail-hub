@@ -1,11 +1,11 @@
 // js/views/imap.js — IMAP accounts view.
 import { addActivity } from '../components/activity.js';
-import { on } from '../core/actions.js';
+import { CHECKED, on } from '../core/actions.js';
 import { api } from '../core/api.js';
 import { confirmDialog } from '../core/dialog.js';
 import { t } from '../core/i18n.js';
 import { setCount } from '../core/motion.js';
-import { esc, escAttr, fmtTime, iconBtn, renderEmpty, renderLoadError, renderLoading, setTone } from '../core/util.js';
+import { esc, escAttr, fmtTime, iconBtn, renderEmpty, renderLoadError, renderLoading, setTone, toast, toggleSwitch } from '../core/util.js';
 async function loadImap() {
   try {
     const s = await api('/imap/stats');
@@ -20,16 +20,19 @@ async function loadImap() {
 async function loadImapAccounts() {
   renderLoading('imap-account-list', 6);
   const submit = document.getElementById('worker-import');
+  const origin = document.getElementById('ws-origin');
+  if (origin.value === '' && location.protocol === 'https:') origin.value = location.origin;
   submit.disabled = true;
   try {
     const data = await api('/imap/accounts');
     document.getElementById('imap-check-all').checked = false;
     submit.disabled = !data.inboundConfigured;
+    document.getElementById('ws-existing').hidden = !data.inboundConfigured;
     const status = document.getElementById('worker-config-status');
     status.textContent = data.inboundConfigured ? t('imap.configured') : t('imap.unconfigured');
     setTone(status, data.inboundConfigured ? 'ok' : 'bad');
     if ((data.accounts || []).length === 0) {
-      renderEmpty('imap-account-list', 6, t('imap.empty'), t('imap.import'), on('click', 'openConfigTab', 'imap-config', 'worker', 'worker-domains'));
+      renderEmpty('imap-account-list', 6, t('imap.empty'), t('ws.title'), on('click', 'openConfigTab', 'imap-config', 'setup', 'ws-domain'));
       return;
     }
     const tbody = document.getElementById('imap-account-list');
@@ -41,17 +44,16 @@ async function loadImapAccounts() {
         ? (a.last_received_at ? `${t('imap.latest')} ${fmtTime(a.last_received_at, 'date')}` : t('imap.no_mail'))
         : (a.last_checked_at ? `${t('imap.last_checked')} ${fmtTime(a.last_checked_at, 'date')}` : '');
       const modeAction = worker
-        ? (a.canRestoreImap ? `<button class="btn btn-sm"${on('click', 'restoreImap', a.id, a.domain)}>${t('imap.restore')}</button>` : '')
-        : `<button class="btn btn-sm"${on('click', 'importWorkerDomains', a.domain)}>${t('imap.switch')}</button>`;
+        ? (a.canRestoreImap ? iconBtn('restore', t('imap.restore'), on('click', 'restoreImap', a.id, a.domain)) : '')
+        : iconBtn('cloud', t('imap.switch'), on('click', 'importWorkerDomains', a.domain));
       return `
       <tr>
         <td><input type="checkbox" class="imap-check" value="${escAttr(a.id)}"></td>
         <td>${esc(a.domain)}</td>
         <td>${worker ? 'Cloudflare Worker' : 'IMAP'}</td>
-        <td><span class="${active ? 'badge' : 'badge badge-bad'}">${t(active ? 'imap.issuing' : 'imap.paused')}</span></td>
+        <td>${toggleSwitch(active, on('change', 'setDomainStatus', a.id, CHECKED), t(active ? 'imap.pause' : 'imap.resume'))}</td>
         <td>${esc(connection)}${statusText ? `<br><span class="field-hint">${esc(statusText)}</span>` : ''}</td>
         <td>
-          <button class="btn btn-sm"${on('click', 'setDomainStatus', a.id, active ? 'inactive' : 'active')}>${t(active ? 'imap.pause' : 'imap.resume')}</button>
           ${modeAction}
           ${worker ? '' : iconBtn('test', t('common.test'), on('click', 'testImapAccount', a.id), 'blue')}
           ${iconBtn('trash', t('common.delete'), on('click', 'deleteImapAccount', a.id), 'danger')}
@@ -66,22 +68,34 @@ async function importWorkerDomains(domain) {
   const domains = domain ? [domain] : input.value.split(/[\s,，]+/).filter(Boolean);
   if (!domains.length) { input.focus(); return; }
   if (!await confirmDialog(t('imap.switch'), t('imap.confirm_worker', { n: domains.length }))) return;
-  const active = document.getElementById('worker-issue').checked;
-  const result = await api('/imap/worker-domains', { method: 'POST', body: JSON.stringify({ domains, active }) });
-  if (!domain) input.value = '';
-  const message = t('imap.import_done', result);
-  document.getElementById('worker-result').textContent = message;
-  addActivity('green', message);
-  await loadImap();
+  const active = !domain && document.getElementById('worker-issue').checked;
+  try {
+    const result = await api('/imap/worker-domains', { method: 'POST', body: JSON.stringify({ domains, active }) });
+    const message = t('imap.import_done', result);
+    if (domain) toast(message);
+    else {
+      input.value = '';
+      document.getElementById('worker-result').textContent = message;
+    }
+    addActivity('green', message);
+    await loadImap();
+  } catch (e) { toast(e.message, 'error'); }
 }
-async function setDomainStatus(id, status) {
-  await api(`/imap/accounts/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ status }) });
+async function setDomainStatus(id, active) {
+  try {
+    const status = active ? 'active' : 'inactive';
+    await api(`/imap/accounts/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ status }) });
+    toast(t(active ? 'op.enabled' : 'op.disabled'));
+  } catch (e) { toast(e.message, 'error'); await loadImap(); return; }
   await loadImap();
 }
 async function restoreImap(id, domain) {
   if (!await confirmDialog(t('imap.restore'), t('imap.confirm_restore', { domain }))) return;
-  await api(`/imap/accounts/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ delivery: 'imap' }) });
-  await loadImap();
+  try {
+    await api(`/imap/accounts/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ delivery: 'imap' }) });
+    toast(t('imap.restored', { domain }));
+    await loadImap();
+  } catch (e) { toast(e.message, 'error'); }
 }
 async function addImapAccount() {
   const status = document.getElementById('imap-add-status');

@@ -3,6 +3,23 @@ import { randomUUID } from 'node:crypto';
 import { canonicalImapAddress, getDb, getRow } from './db.js';
 import { MESSAGE_RECIPIENTS, type Message, type MessageDetail } from './providers/base.js';
 import { parseTimestamp } from './time.js';
+import { config } from './config.js';
+import { hashApiKey, secureCompare } from './crypto.js';
+
+export function managedKeyDigest(): string | undefined {
+  return getRow<{ digest: string }>(getDb(), 'SELECT digest FROM worker_ingest_key WHERE id = 1')?.digest;
+}
+
+export function inboundConfigured(): boolean {
+  return Boolean(config.inboundMailSecret || managedKeyDigest());
+}
+
+export function acceptsInboundKey(key: string): boolean {
+  if (!key) return false;
+  if (config.inboundMailSecret && secureCompare(key, config.inboundMailSecret)) return true;
+  const digest = managedKeyDigest();
+  return Boolean(digest && secureCompare(hashApiKey(key), digest));
+}
 
 export const INBOUND_MESSAGE_ID_PREFIX = 'inbound:';
 

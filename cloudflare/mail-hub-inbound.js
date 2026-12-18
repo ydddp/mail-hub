@@ -18,6 +18,7 @@ export default {
 
     const response = await fetch(env.MAIL_HUB_INGEST_URL, {
       method: 'POST',
+      redirect: 'error',
       headers,
       body: message.raw,
     });

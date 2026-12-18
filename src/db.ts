@@ -196,6 +196,11 @@ CREATE TABLE IF NOT EXISTS inboxes (
 
 -- Mail received through Cloudflare Email Routing. The envelope recipient is
 -- the ownership boundary; the raw MIME is parsed at ingestion and not kept.
+CREATE TABLE IF NOT EXISTS worker_ingest_key (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  digest TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS inbound_messages (
   id TEXT PRIMARY KEY,
   source_message_id TEXT,

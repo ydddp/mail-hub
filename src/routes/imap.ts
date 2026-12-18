@@ -1,7 +1,8 @@
 import { utcFields } from '../time.js';
 import { Hono } from 'hono';
 import { allRows, BLOCK_DOMAIN_SQL, buildSetClause, canonicalImapAddress, getDb, getRow, logActivity } from '../db.js';
-import { config } from '../config.js';
+import { inboundConfigured } from '../inbound-mail.js';
+import { DOMAIN, workerSetup } from './worker-setup.js';
 import { requireAdmin, type AdminEnv } from './admin.js';
 import { domainDelivery, testImapConnection } from '../providers/imap.js';
 import { evictClient } from '../providers/imap-core.js';
@@ -41,16 +42,15 @@ function accountsForDomain(domain: string) {
     `SELECT id, delivery FROM imap_accounts WHERE ${BLOCK_DOMAIN_SQL} = ?`, canonicalImapAddress(domain));
 }
 
-const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-
 export const imapRoutes = new Hono<AdminEnv>();
 
 imapRoutes.use('/imap/*', requireAdmin);
+imapRoutes.route('/imap/worker-setup', workerSetup);
 
 imapRoutes.get('/imap/accounts', (c) => {
   const db = getDb();
   const rows = allRows<PublicAccount>(db, `SELECT ${PUBLIC_COLUMNS} FROM imap_accounts ORDER BY created_at DESC`);
-  return c.json({ accounts: rows.map(publicAccount), inboundConfigured: Boolean(config.inboundMailSecret) });
+  return c.json({ accounts: rows.map(publicAccount), inboundConfigured: inboundConfigured() });
 });
 
 imapRoutes.get('/imap/accounts/:id', (c) => {
@@ -61,7 +61,7 @@ imapRoutes.get('/imap/accounts/:id', (c) => {
 });
 
 imapRoutes.post('/imap/worker-domains', async (c) => {
-  if (!config.inboundMailSecret) return c.json({ error: 'Inbound mail ingestion is not configured' }, 409);
+  if (!inboundConfigured()) return c.json({ error: 'Inbound mail ingestion is not configured' }, 409);
   const body = await c.req.json().catch(() => null);
   const input: unknown = body?.domains;
   if (!Array.isArray(input) || !input.length || input.length > 500 ||

@@ -194,6 +194,8 @@ const ICONS = {
   // action that has not happened yet reads as "already signed in".
   key: '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>',
   plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+  restore: '<path d="M3 11h12a6 6 0 0 1 0 12" transform="translate(0 -3)"/><path d="m8 3-5 5 5 5"/>',
+  cloud: '<path d="M7 19a6 6 0 1 1 2-11.65A7 7 0 0 1 21 12a4 4 0 0 1-3 7Z"/>',
   trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5"/><path d="M14 11v5"/>',
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   test: '<path d="M10 2v7.31"/><path d="M14 2v7.31"/><path d="M8.5 9h7"/><path d="M14.5 9 20 20a1.5 1.5 0 0 1-1.34 2H5.34A1.5 1.5 0 0 1 4 20L9.5 9"/>',

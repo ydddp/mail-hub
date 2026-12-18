@@ -1815,6 +1815,24 @@ trim behavior. Empty or whitespace-only stored addresses return the fixed
 Shared IMAP reads, including iCloud and Outlook aliases, reject an explicitly
 empty recipient scope; administrator reads that omit the scope remain available.
 
+### Cloudflare Email Worker setup
+
+The existing inbox API still takes `provider: "imap"`. For `delivery: "worker"` the SMTP envelope recipient, not To/Cc, selects the mailbox. Server arrival time determines the lease. Empty results, details and long polling never open IMAP. Message IDs are opaque.
+
+The setup wizard requires an authenticated admin (`API_SECRET` must be set). Use HTTPS. Never put tokens in query strings or logs. All paths below are under `/api/imap/worker-setup`:
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/` (omit trailing slash) | Script, worker name, endpoint path, `configured` and `managed` flags. No existing secrets. |
+| POST | `/key` | `{}` generates an intake secret, returned once as `secret`. Only its digest is stored. `{"replace":true}` immediately invalidates the previous wizard key. `INBOUND_MAIL_SECRET` remains independent. |
+| POST | `/preview` | `{domain, url, token}` reads one exact zone, routing, catch-all and Worker settings. `url` is `https://<host>/internal/inbound-mail`. Returns `create`, `enable`, `route`, `previous` and `confirmation`. No writes. |
+| POST | `/apply` | Same body plus the confirmed `confirmation`. Requires `enableRouting: true` to enable routing on a zone without MX. Rechecks the plan; never intentionally replaces an existing script. Token is not stored. On 409 inspect `error` and `completed`, then preview again. Cloudflare changes are not transactional. |
+| POST | `/probe` | `{address}` with `mh-check-<24 random lowercase hex>@<domain>`. Use a fresh address for each test. Returns only `{received}` for the last hour; send an external message first. |
+
+Token permissions: Workers Scripts Edit on the owning account; Zone Read, Zone Settings Read and Email Routing Rules Edit on the target zone. Enabling routing additionally needs DNS Read and Zone Settings Edit. Check the existing destination before changing catch-all. The wizard never drops external MX records.
+
+After delivery verification, `POST /api/imap/worker-domains` with `{"domains":["example.org"],"active":false}` imports 1–500 domains, returns `{added,migrated,unchanged}` and does not change Cloudflare. `active` defaults to true for new domains only. Existing accounts keep their status and backup credentials. Worker rows omit connection fields and expose `canRestoreImap` and `last_received_at` (latest retained arrival or null). `inboundConfigured` indicates key configuration, not reachability. PUT `/api/imap/accounts/:id` with `{"status":"inactive"}` pauses issuance; `{"status":"active"}` resumes. Reroute mail first, then use `{"delivery":"imap"}` alone to restore a saved account.
+
 ### GET /api/imap/stats — Pool Statistics
 
 **Response 200**:

@@ -16,7 +16,7 @@
 .dialog:has(.oauth-modal){width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow-y:auto}
 .overlay.show .dialog{transform:scale(1);opacity:1}
 .dialog h3{font-size:var(--text-lg);font-weight:var(--fw-semibold);margin-bottom:8px}
-.dialog p{font-size:var(--text-md);color:var(--text2);margin-bottom:16px}
+.dialog p{font-size:var(--text-md);color:var(--text2);margin-bottom:16px;overflow-wrap:anywhere;max-height:60dvh;overflow-y:auto}
 .dialog-actions{display:flex;gap:8px;justify-content:flex-end}
 .dialog input{width:100%;margin-bottom:12px}
 

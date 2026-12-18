@@ -1,8 +1,6 @@
 import { Hono } from 'hono';
-import { config } from '../config.js';
-import { secureCompare } from '../crypto.js';
+import { acceptsInboundKey, inboundConfigured, ingestInboundMail } from '../inbound-mail.js';
 import { errorMessage } from '../errors.js';
-import { ingestInboundMail } from '../inbound-mail.js';
 import type { AdminEnv } from './admin.js';
 
 const INBOUND_BODY_LIMIT_BYTES = 25 * 1024 * 1024;
@@ -38,12 +36,12 @@ async function readBodyWithinLimit(request: Request): Promise<Uint8Array | null>
 export const inboundRoutes = new Hono<AdminEnv>();
 
 inboundRoutes.post('/inbound-mail', async (c) => {
-  if (!config.inboundMailSecret) {
+  if (!inboundConfigured()) {
     return c.json({ error: 'Inbound mail ingestion is not configured' }, 503);
   }
 
   const suppliedSecret = c.req.header('X-Mail-Hub-Secret') || '';
-  if (!suppliedSecret || !secureCompare(suppliedSecret, config.inboundMailSecret)) {
+  if (!acceptsInboundKey(suppliedSecret)) {
     return c.json({ error: 'Unauthorized' }, 401);
   }
 

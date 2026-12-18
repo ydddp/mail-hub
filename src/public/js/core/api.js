@@ -15,6 +15,7 @@ async function api(path, opts = {}) {
   if (!res.ok) {
     const error = new Error(data.error || `HTTP ${res.status}`);
     error.status = res.status;
+    if (Array.isArray(data.completed)) error.completed = data.completed;
     throw error;
   }
   return data;
