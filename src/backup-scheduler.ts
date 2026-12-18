@@ -79,11 +79,11 @@ async function runScheduledBackup(armedGeneration: number): Promise<void> {
     backupRunning = false;
     // Control actions do not arm timers while a backup is pending. On settle,
     // hand scheduling to the current generation, including after stop/start.
-    scheduleNextBackup('backup cycle complete', failed);
+    scheduleNextBackup('backup cycle complete', failed, MIN_RETRY_DELAY_MS);
   }
 }
 
-function scheduleNextBackup(reason: string, cycleFailed = false): void {
+function scheduleNextBackup(reason: string, cycleFailed = false, minimumDelay = 0): void {
   clearBackupTimer();
   if (!schedulerStarted || backupRunning) return;
 
@@ -93,7 +93,8 @@ function scheduleNextBackup(reason: string, cycleFailed = false): void {
       return;
     }
 
-    const delayMs = consecutiveFailures > 0 ? Math.max(0, retryAt - Date.now()) : nextDelayMs();
+    // A missing or stale listing after a successful write must never spin.
+    const delayMs = consecutiveFailures > 0 ? Math.max(0, retryAt - Date.now()) : Math.max(minimumDelay, nextDelayMs());
     armBackupTimer(delayMs);
     log.info('automatic backup scheduled', {
       reason,

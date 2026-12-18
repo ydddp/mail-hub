@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { copyFileSync, linkSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { copyFileSync, linkSync, mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import Database from 'better-sqlite3';
 import { config } from '../src/config.js';
 import { assertTestPath, createTestDirectory } from './helpers/test-storage.js';
@@ -30,6 +30,20 @@ describe('backup verification', () => {
     expect(await response.json()).toMatchObject({ filename: backup.filename, integrityCheck: 'ok', ok: true });
   });
 
+  it('leaves no WAL sidecars and supports the default relative DB_PATH style', async () => {
+    const good = await backupDb();
+    const before = readdirSync(dir());
+    await verifyBackup(good.filename);
+    expect(readdirSync(dir())).toEqual(before);
+    const original = config.dbPath;
+    try {
+      config.dbPath = relative(process.cwd(), original);
+      expect(listBackups()).toContainEqual(good);
+      expect(await verifyBackup(good.filename)).toMatchObject({ ok: true });
+      deleteBackup(good.filename);
+    } finally { config.dbPath = original; }
+  });
+
   it('coalesces concurrent requests, never overwrites a timestamp collision and keeps the latest', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const realBackup = getDb().backup.bind(getDb());
@@ -45,6 +59,8 @@ describe('backup verification', () => {
     expect(original).toHaveBeenCalledTimes(1);
     expect(a).toEqual(b);
     setSetting('backup_max_count', '1');
+    const future = new Date(Date.now() + 86_400_000);
+    utimesSync(file(a.filename), future, future);
     const c = await backupDb();
     expect(c.filename).not.toBe(a.filename);
     expect(listBackups()).toEqual([c]);
@@ -65,7 +81,7 @@ describe('backup verification', () => {
     expect(res.status).toBe(500);
     expect(await res.text()).not.toContain('sensitive-path');
     expect(listBackups()).toEqual([good]);
-    expect(readdirSync(dir()).filter(name => name === good.filename)).toEqual([good.filename]);
+    expect(readdirSync(dir())).toEqual([good.filename]);
   });
 
   it('rejects missing, linked, empty, corrupt and wrong-schema databases without leaking native details', async () => {
@@ -85,6 +101,30 @@ describe('backup verification', () => {
       expect(res.status).toBe(422);
       expect(await res.json()).toEqual({ error: 'Backup verification failed' });
     }
+  });
+
+  it('refuses a linked backup directory before writing any file', async () => {
+    const original = config.dbPath;
+    const destination = createTestDirectory('link-target-');
+    try {
+      config.dbPath = join(createTestDirectory('linked-dir-'), 'mail.db');
+      symlinkSync(destination, dir(), 'junction');
+      await expect(backupDb()).rejects.toThrow();
+      expect(readdirSync(destination)).toEqual([]);
+    } finally { config.dbPath = original; }
+  });
+
+  it('does not read a sibling WAL that hides a missing table in the main file', async () => {
+    const name = 'mail-2000-01-01T00-00-00-009Z.db';
+    mkdirSync(dir(), { recursive: true });
+    const other = new Database(file(name));
+    try {
+      other.pragma('journal_mode = WAL');
+      other.pragma('wal_autocheckpoint = 0');
+      for (const { sql } of getDb().prepare(`SELECT sql FROM sqlite_master WHERE name IN ('inboxes','settings','api_keys','service_stats')`).all() as {sql:string}[]) other.exec(sql);
+      expect((await verify(name)).status).toBe(422);
+    } finally { other.close(); }
+    expect((await verify(name)).status).toBe(200);
   });
 
   it('recovers an independent copy with committed WAL data and decryptable key material', async () => {

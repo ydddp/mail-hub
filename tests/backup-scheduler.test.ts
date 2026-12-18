@@ -162,6 +162,14 @@ describe('backup scheduler recovery and lifecycle', () => {
     expectDelay(60_000);
   });
 
+  it('never retries immediately when a completed snapshot disappears from the listing', async () => {
+    readBackups.mockReturnValue([]);
+    scheduler.startBackupScheduler();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(backup).toHaveBeenCalledTimes(1);
+    expectDelay(60_000);
+  });
+
   it('keeps successful scheduling anchored to the latest successful backup time', async () => {
     backup.mockImplementation(async () => completeBackup('2026-11-06T23:50:00.000Z'));
     scheduler.startBackupScheduler();
