@@ -128,6 +128,22 @@ describe('Cloudflare inbound mail', () => {
     expect(imapDetail).not.toHaveBeenCalled();
   });
 
+  it('stores a plain preview for HTML-only MIME while retaining the original HTML', async () => {
+    config.inboundMailLocalOnly = true;
+    insertInbox('html', 'live@example.test');
+    const html = '<style>hidden</style><p>Hello&nbsp;A &amp; B</p><script>ignore</script>';
+    const res = await app.request('/internal/inbound-mail', {
+      method: 'POST', headers: inboundHeaders('inbound-secret', 'live@example.test'),
+      // Base64 avoids the MIME line decoder appending a newline to the HTML.
+      body: `Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(html).toString('base64')}`,
+    });
+    expect(res.status).toBe(200);
+    const { id } = await res.json();
+    const read = async (path: string) => (await app.request(`/api/inbox/html/messages${path}`, { headers: authHeaders() })).json();
+    expect(await read('')).toMatchObject({ messages: [{ id, excerpt: 'Hello A & B' }] });
+    expect(await read(`/${id}`)).toMatchObject({ id, html, excerpt: 'Hello A & B' });
+  });
+
   it('can enable local-only reads for only the domains already switched to Worker delivery', async () => {
     insertInbox('domain-scoped', 'abc123@amber-invoice.com');
     config.inboundMailLocalOnlyDomains = ['amber-invoice.com'];

@@ -97,6 +97,19 @@ describe('template message read failures', () => {
     expect(await new TemplateProvider(config).getMessage(inbox, 'm1')).toMatchObject({ id: 'id' in body ? '0' : 'm1', subject: '', receivedAt: '' });
   });
 
+  it.each([true, false])('uses mapped HTML for missing previews without extra reads (fromList=%s)', async fromList => {
+    const { config, inbox } = fixture(fromList);
+    config.messages.itemMapping.excerpt = 'preview';
+    const item = { id: 'm1', html: '<div>Body &amp; more</div>' };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json([item, { ...item, id: 'm2', preview: 'Supplied' }]))
+      .mockResolvedValueOnce(Response.json(item));
+    vi.stubGlobal('fetch', fetch);
+    const provider = new TemplateProvider(config);
+    expect((await provider.getMessages(inbox)).map(m => m.excerpt)).toEqual(['Body & more', 'Supplied']);
+    expect(await provider.getMessage(inbox, 'm1')).toMatchObject({ excerpt: 'Body & more', html: item.html });
+    expect(fetch).toHaveBeenCalledTimes(fromList ? 1 : 2);
+  });
+
   it('keeps the validated fromList cache when a later list contains an invalid item', async () => {
     const { config, inbox } = fixture(true);
     vi.stubGlobal('fetch', vi.fn()

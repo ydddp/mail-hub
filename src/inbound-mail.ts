@@ -1,4 +1,5 @@
 import PostalMime from 'postal-mime';
+import { messageExcerpt } from './code-extractor.js';
 import { randomUUID } from 'node:crypto';
 import { canonicalImapAddress, getDb, getRow, prepareCached } from './db.js';
 import { parseInboxEndTimestamp, parseInboxStartTimestamp, type InboxMessageWindow } from './inbox-lifecycle.js';
@@ -107,7 +108,7 @@ export async function ingestInboundMail(raw: Uint8Array, metadata: InboundMailMe
     recipient,
     from,
     subject,
-    text.slice(0, 200),
+    messageExcerpt(text, html),
     text,
     html,
     received,

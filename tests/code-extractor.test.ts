@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractCodes } from '../src/code-extractor.js';
+import { extractCodes, messageExcerpt } from '../src/code-extractor.js';
 
 describe('code-extractor', () => {
   describe('numeric codes', () => {
@@ -118,6 +118,18 @@ describe('code-extractor', () => {
   });
 
   describe('HTML handling', () => {
+    it('uses visible HTML when the plain alternative is empty or whitespace', () => {
+      const html = '<head><title>999999</title></head><!-- <b>111111</b> --><p>Code:&nbsp;&#52;82910</p>';
+      expect(extractCodes({ subject: '', text: '  \n', html }).map(c => c.value)).toEqual(['482910']);
+      expect(messageExcerpt('  \n', html)).toBe('Code: 482910');
+    });
+
+    it('keeps plain text intact and caps the preview after removing markup', () => {
+      expect(messageExcerpt('A\nB', '<div>ignored</div>')).toBe('A\nB');
+      expect(messageExcerpt('', `<style>${'x'.repeat(250)}</style><p>${'文'.repeat(250)}</p>`)).toBe('文'.repeat(200));
+      expect(messageExcerpt('', '<p>Hello</p><script>hidden')).toBe('Hello');
+    });
+
     it('does not mistake an escaped entity number for the verification code', () => {
       const html = '<p>Verification code: &amp;#123456;</p><p>OTP: 482910</p>';
       expect(extractCodes({ subject: '', html }).map(code => code.value)).toEqual(['482910']);

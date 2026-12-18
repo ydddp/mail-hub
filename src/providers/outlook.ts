@@ -1,4 +1,5 @@
 import { parseTimestamp, providerTime } from '../time.js';
+import { messageExcerpt } from '../code-extractor.js';
 import { createHash, randomUUID } from 'crypto';
 import { BaseProvider, MESSAGE_RECIPIENTS, PROVIDER, type InboxData, type Message, type MessageDetail, type ProviderMeta, type MailboxScanControl, type MailboxScanMeta } from './base.js';
 import { allRows, getDb, getRow, getSetting } from '../db.js';
@@ -370,13 +371,16 @@ function hasRecipient(message: GraphMessage, recipient: string): boolean {
 }
 
 function graphMsgToMessage(normalized: GraphMessage): Message {
+  const body = normalized.body;
+  const excerpt = normalized.bodyPreview?.trim() ? normalized.bodyPreview
+    : body?.contentType === 'html' ? messageExcerpt('', body.content) : messageExcerpt(body?.content);
   return {
     [MESSAGE_RECIPIENTS]: [...(normalized.toRecipients ?? []), ...(normalized.ccRecipients ?? [])]
       .map(recipient => recipient.emailAddress?.address ?? '').filter(address => typeof address === 'string' && !!address.trim()),
     id: normalized.id,
     from: formatSender(normalized.from?.emailAddress || {}),
     subject: normalized.subject || '',
-    excerpt: normalized.bodyPreview || '',
+    excerpt,
     receivedAt: normalized.receivedDateTime || '',
   };
 }

@@ -26,9 +26,8 @@ const UNSUBSCRIBE_RE = /unsubscribe/i;
 const STRONG_LINK_RE = /verify|confirm|activate/i;
 const MAGIC_LINK_RE = /magic|login.*token|auth.*token/i;
 const TOKEN_PARAM_RE = /token=|code=|key=/i;
-const STYLE_TAG_RE = /<style[^>]*>[\s\S]*?<\/style>/gi;
-const SCRIPT_TAG_RE = /<script[^>]*>[\s\S]*?<\/script>/gi;
-const HTML_TAG_RE = /<[^>]+>/g;
+const HIDDEN_HTML_RE = /<!--[\s\S]*?(?:-->|$)|<(style|script|title)\b[^<>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
+const HTML_TAG_RE = /<[^<>]+>/g;
 const STRIP_ENTITY_RE = /&#?\w+;/g;
 const WHITESPACE_RE = /\s+/g;
 const DECODE_ENTITY_RE = /&(?:#x([0-9a-f]+)|#(\d+)|(amp|quot|lt|gt|apos|#39));/gi;
@@ -42,18 +41,19 @@ const NAMED_ENTITIES: Record<string, string> = {
   '#39': "'",
 };
 
-function stripHtml(html: string): string {
-  return html
-    .replace(STYLE_TAG_RE, '')
-    .replace(SCRIPT_TAG_RE, '')
-    .replace(HTML_TAG_RE, ' ')
-    .replaceAll('&nbsp;', ' ')
-    .replaceAll('&amp;', '&')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
+// Plain-text projection only, not an HTML sanitizer. Never replace the original body.
+function bodyText(text?: string, html?: string): string {
+  if (typeof text === 'string' && /\S/.test(text)) return text;
+  if (typeof html !== 'string') return '';
+  const visible = html.replace(HIDDEN_HTML_RE, '').replace(HTML_TAG_RE, ' ').replaceAll('&nbsp;', ' ');
+  return decodeHtmlEntities(visible)
     .replace(STRIP_ENTITY_RE, '')
     .replace(WHITESPACE_RE, ' ')
     .trim();
+}
+
+export function messageExcerpt(text?: string, html?: string): string {
+  return bodyText(text, html).slice(0, 200);
 }
 
 function decodeHtmlEntities(value: string): string {
@@ -155,7 +155,7 @@ export function extractCodes(email: {
   text?: string;
   html?: string;
 }): ExtractedCode[] {
-  const plainText = email.text || (email.html ? stripHtml(email.html) : '');
+  const plainText = bodyText(email.text, email.html);
   const fullText = `${email.subject} ${plainText}`;
 
   const codes: ExtractedCode[] = [

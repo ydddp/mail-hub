@@ -327,9 +327,12 @@ describe('Outlook account mailbox view', () => {
     const denied = await app.request('/api/inbox/i-recent/messages/m-history', { headers: authHeaders() });
     expect(denied.status).toBe(404);
 
+    const list = await app.request(`/api/outlook/accounts/${email}/mailbox`, { headers: authHeaders() });
+    expect(await list.json()).toMatchObject({ messages: [{ excerpt: 'previous tenant' }] });
     const res = await app.request(`/api/outlook/accounts/${email}/mailbox/m-history`, { headers: authHeaders() });
     expect(res.status).toBe(200);
-    const detail = await res.json() as { id: string; html: string };
+    const detail = await res.json() as { id: string; html: string; excerpt: string };
+    expect(detail.excerpt).toBe('previous tenant');
     expect(detail.id).toBe('m-history');
     expect(detail.html).toContain('previous tenant');
   });

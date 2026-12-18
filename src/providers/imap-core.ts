@@ -1,4 +1,5 @@
 import { parseTimestamp, providerTime } from '../time.js';
+import { messageExcerpt } from '../code-extractor.js';
 import { ImapFlow, type SearchObject } from 'imapflow';
 import { createHash } from 'crypto';
 import { MESSAGE_RECIPIENTS, type Message, type MessageDetail, type MailboxScanControl, type MailboxScanMeta } from './base.js';
@@ -347,7 +348,7 @@ export async function fetchMessageDetail(
           .map(recipient => recipient.address ?? '').filter(address => !!address.trim()),
         from: fetched.envelope?.from?.[0]?.address ?? '',
         subject: fetched.envelope?.subject ?? '',
-        excerpt: text.slice(0, 200),
+        excerpt: messageExcerpt(text, html),
         receivedAt: fetched.internalDate
           ? (fetched.internalDate instanceof Date ? fetched.internalDate.toISOString() : providerTime(fetched.internalDate))
           : fetched.envelope?.date?.toISOString() ?? '',

@@ -1,5 +1,6 @@
 import { providerTime, toUtcIso } from '../time.js';
 import { BaseProvider, isMessageObject, PROVIDER, readMessageId, type InboxData, type Message, type MessageDetail, type ProviderDomainMode, type ProviderMeta } from './base.js';
+import { messageExcerpt } from '../code-extractor.js';
 import { allRows, getDb, getRow, prepareCached } from '../db.js';
 import { fetchWithTimeout, formatSender, todayDateString } from '../utils.js';
 import { createLogger } from '../logger.js';
@@ -62,6 +63,10 @@ interface YydsMessage {
   createdAt?: string;
   text?: string;
   html?: string | string[];
+}
+
+function messageHtml(message: YydsMessage): string {
+  return Array.isArray(message.html) ? message.html.join('') : (message.html || '');
 }
 
 interface YydsResponse<T> {
@@ -477,7 +482,7 @@ export class YydsProvider extends BaseProvider {
         id,
         from: formatSender(m.from || {}),
         subject: m.subject || '',
-        excerpt: '',
+        excerpt: messageExcerpt(m.text, messageHtml(m)),
         receivedAt: providerTime(m.createdAt),
       };
     });
@@ -499,15 +504,16 @@ export class YydsProvider extends BaseProvider {
         || (field === 'html' && Array.isArray(value) && value.every(part => typeof part === 'string'));
     })) throw new Error('YYDS message detail is invalid');
     const m = data as YydsMessage;
+    const html = messageHtml(m);
 
     return {
       id: readMessageId(m.id) ?? messageId,
       from: formatSender(m.from || {}),
       subject: m.subject || '',
-      excerpt: '',
+      excerpt: messageExcerpt(m.text, html),
       receivedAt: providerTime(m.createdAt),
       text: m.text || '',
-      html: Array.isArray(m.html) ? m.html.join('') : (m.html || ''),
+      html,
     };
   }
 

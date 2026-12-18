@@ -1,4 +1,5 @@
 import { BaseProvider, isMessageObject, readMessageId, type ProviderMeta, type InboxData, type Message, type MessageDetail } from './base.js';
+import { messageExcerpt } from '../code-extractor.js';
 import { fetchWithTimeout, randomString } from '../utils.js';
 import { randomSecret } from '../crypto.js';
 import { createLogger } from '../logger.js';
@@ -145,6 +146,14 @@ export function resolvePath(obj: unknown, path: string): unknown {
     if (!current || typeof current !== 'object') return undefined;
     return (current as Record<string, unknown>)[key];
   }, obj);
+}
+
+function mappedBody(item: unknown, mapping: { text?: string; html?: string; excerpt?: string }) {
+  const text = mapping.text ? String(resolvePath(item, mapping.text) ?? '') : undefined;
+  const html = mapping.html ? String(resolvePath(item, mapping.html) ?? '') : undefined;
+  const preview = mapping.excerpt ? String(resolvePath(item, mapping.excerpt) || '') : '';
+  const excerpt = preview.trim() ? preview.slice(0, 200) : messageExcerpt(text, html);
+  return { text, html, excerpt };
 }
 
 export function interpolate(template: string, vars: Record<string, string>): string {
@@ -465,7 +474,7 @@ export class TemplateProvider extends BaseProvider {
         id,
         from: String(resolvePath(item, messages.itemMapping.from) || ''),
         subject: String(resolvePath(item, messages.itemMapping.subject) || ''),
-        excerpt: String(resolvePath(item, messages.itemMapping.excerpt) || '').slice(0, 200),
+        excerpt: mappedBody(item, messages.itemMapping).excerpt,
         receivedAt: this.messageTime(item, messages.itemMapping.receivedAt, messages.timestampFormat),
       };
     });
@@ -505,10 +514,8 @@ export class TemplateProvider extends BaseProvider {
         id: messageId,
         from: String(resolvePath(item, im.from) || ''),
         subject: String(resolvePath(item, im.subject) || ''),
-        excerpt: String(resolvePath(item, im.excerpt) || '').slice(0, 200),
+        ...mappedBody(item, im),
         receivedAt: this.messageTime(item, im.receivedAt, messages.timestampFormat),
-        text: im.text ? String(resolvePath(item, im.text) ?? '') : undefined,
-        html: im.html ? String(resolvePath(item, im.html) ?? '') : undefined,
       };
     }
 
@@ -529,10 +536,8 @@ export class TemplateProvider extends BaseProvider {
       id: readMessageId(resolvePath(data, m.id)) ?? messageId,
       from: String(resolvePath(data, m.from) || ''),
       subject: String(resolvePath(data, m.subject) || ''),
-      excerpt: String((m.text && resolvePath(data, m.text)) || '').slice(0, 200),
+      ...mappedBody(data, m),
       receivedAt: this.messageTime(data, m.receivedAt, messageDetail.timestampFormat),
-      text: m.text ? String(resolvePath(data, m.text) ?? '') : undefined,
-      html: m.html ? String(resolvePath(data, m.html) ?? '') : undefined,
     };
   }
 

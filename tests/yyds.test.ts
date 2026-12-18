@@ -64,6 +64,17 @@ describe('YYDS message read failures', () => {
     expect(result).toEqual(messages.length ? [{ id: '0', from: '', subject: '', excerpt: '', receivedAt: '' }] : []);
   });
 
+  it('uses the joined HTML parts for previews when no text was supplied', async () => {
+    const data = { id: 'm1', html: ['<p>First</p>', '<p>Second</p>'] };
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ success: true, data: { messages: [data] } }))
+      .mockResolvedValueOnce(Response.json({ success: true, data }));
+    vi.stubGlobal('fetch', fetch);
+    const provider = new YydsProvider();
+    expect(await provider.getMessages(inbox)).toMatchObject([{ excerpt: 'First Second' }]);
+    expect(await provider.getMessage(inbox, 'm1')).toMatchObject({ excerpt: 'First Second' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it.each([{ subject: '', html: ['', '<p>123456</p>'] }, { id: 0, html: '' }])('accepts recognized detail fields and requested ID fallback %#', async data => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: true, data }))));
     expect(await new YydsProvider().getMessage(inbox, 'm1')).toMatchObject({ id: 'id' in data ? '0' : 'm1', subject: '', html: Array.isArray(data.html) ? data.html.join('') : data.html });

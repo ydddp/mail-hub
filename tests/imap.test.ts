@@ -521,6 +521,7 @@ const STRUCTURE_CASES = [
     parts: { '1': { content: Buffer.from('<p>code 111222</p>'), charset: 'utf-8' } },
     expectText: undefined,
     expectHtml: '<p>code 111222</p>',
+    expectExcerpt: 'code 111222',
     expectDownloads: ['1'],
   },
   {
@@ -582,6 +583,7 @@ describe('ImapProvider.getMessage body extraction', () => {
 
     expect(msg.text).toBe(c.expectText);
     expect(msg.html).toBe(c.expectHtml);
+    expect(msg.excerpt).toBe(c.expectExcerpt ?? c.expectText);
     expect(imapMockState.downloadCalls).toEqual(c.expectDownloads);
     // Raw MIME must never leak into the body or the excerpt.
     expect(msg.text ?? '').not.toContain('Content-Type:');
