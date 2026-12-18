@@ -1,8 +1,9 @@
 import { utcFields } from '../time.js';
 import { Hono } from 'hono';
-import { buildSetClause, getDb, getRow, logActivity } from '../db.js';
+import { allRows, BLOCK_DOMAIN_SQL, buildSetClause, canonicalImapAddress, getDb, getRow, logActivity } from '../db.js';
+import { config } from '../config.js';
 import { requireAdmin, type AdminEnv } from './admin.js';
-import { testImapConnection } from '../providers/imap.js';
+import { domainDelivery, testImapConnection } from '../providers/imap.js';
 import { evictClient } from '../providers/imap-core.js';
 import { randomUUID } from 'crypto';
 
@@ -14,7 +15,33 @@ interface ImapAccountRow {
   password: string;
   domain: string;
   tls: number;
+  delivery: string;
 }
+
+const PUBLIC_COLUMNS = `id, host, port, domain, user, status, tls, last_checked_at, created_at, delivery,
+  (host != '' AND user != '' AND password != '') AS has_credentials`;
+
+type PublicAccount = Omit<ImapAccountRow, 'password'> & {
+  status: string; last_checked_at: string | null; created_at: string; has_credentials: number;
+};
+
+function publicAccount(row: PublicAccount) {
+  const { has_credentials, ...account } = row;
+  const delivery = domainDelivery(row.domain, row.delivery);
+  if (delivery !== 'worker') return utcFields({ ...account, delivery }, 'created_at', 'last_checked_at');
+  const domain = canonicalImapAddress(row.domain);
+  const latest = getRow<{ created_at: string }>(getDb(), `SELECT created_at FROM inbound_messages
+    WHERE substr(recipient, instr(recipient, '@') + 1) = ? ORDER BY created_at DESC LIMIT 1`, domain);
+  return utcFields({ id: row.id, domain, delivery, status: row.status, last_received_at: latest?.created_at ?? null,
+    created_at: row.created_at, canRestoreImap: Boolean(has_credentials) }, 'created_at', 'last_received_at');
+}
+
+function accountsForDomain(domain: string) {
+  return allRows<{ id: string; delivery: string }>(getDb(),
+    `SELECT id, delivery FROM imap_accounts WHERE ${BLOCK_DOMAIN_SQL} = ?`, canonicalImapAddress(domain));
+}
+
+const DOMAIN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 export const imapRoutes = new Hono<AdminEnv>();
 
@@ -22,27 +49,63 @@ imapRoutes.use('/imap/*', requireAdmin);
 
 imapRoutes.get('/imap/accounts', (c) => {
   const db = getDb();
-  const rows = db.prepare(
-    `SELECT id, host, port, domain, user, status, tls, last_checked_at, created_at FROM imap_accounts ORDER BY created_at DESC`
-  ).all();
-  return c.json({ accounts: rows.map((row) => utcFields(row, 'created_at', 'last_checked_at')) });
+  const rows = allRows<PublicAccount>(db, `SELECT ${PUBLIC_COLUMNS} FROM imap_accounts ORDER BY created_at DESC`);
+  return c.json({ accounts: rows.map(publicAccount), inboundConfigured: Boolean(config.inboundMailSecret) });
 });
 
 imapRoutes.get('/imap/accounts/:id', (c) => {
   const db = getDb();
-  const row = db.prepare(
-    `SELECT id, host, port, domain, user, status, tls, last_checked_at, created_at FROM imap_accounts WHERE id = ?`
-  ).get(c.req.param('id'));
+  const row = getRow<PublicAccount>(db, `SELECT ${PUBLIC_COLUMNS} FROM imap_accounts WHERE id = ?`, c.req.param('id'));
   if (!row) return c.json({ error: 'Account not found' }, 404);
-  return c.json({ account: utcFields(row, 'created_at', 'last_checked_at') });
+  return c.json({ account: publicAccount(row) });
+});
+
+imapRoutes.post('/imap/worker-domains', async (c) => {
+  if (!config.inboundMailSecret) return c.json({ error: 'Inbound mail ingestion is not configured' }, 409);
+  const body = await c.req.json().catch(() => null);
+  const input: unknown = body?.domains;
+  if (!Array.isArray(input) || !input.length || input.length > 500 ||
+      (body.active !== undefined && typeof body.active !== 'boolean')) {
+    return c.json({ error: 'Expected 1–500 domains and an optional boolean active' }, 400);
+  }
+  const domains = [...new Set(input.map(d => typeof d === 'string' ? d.trim().toLowerCase() : ''))];
+  if (domains.some(d => !DOMAIN.test(d))) return c.json({ error: 'Invalid domain' }, 400);
+  const db = getDb();
+  const result = db.transaction(() => {
+    const plan = domains.map(domain => ({ domain, rows: accountsForDomain(domain) }));
+    if (plan.some(p => p.rows.length > 1)) return null;
+    const insert = db.prepare(`INSERT INTO imap_accounts (id, domain, delivery, status, host, port, user, password, tls)
+      VALUES (?, ?, 'worker', ?, '', 0, '', '', 0)`);
+    const migrate = db.prepare(`UPDATE imap_accounts SET delivery = 'worker', domain = ? WHERE id = ?`);
+    const migrated: string[] = [];
+    let added = 0;
+    for (const { domain, rows: [existing] } of plan) {
+      if (!existing) {
+        insert.run(randomUUID(), domain, body.active === false ? 'inactive' : 'active');
+        added++;
+      } else if (existing.delivery !== 'worker') {
+        migrate.run(domain, existing.id);
+        migrated.push(existing.id);
+      }
+    }
+    return { added, migrated };
+  }).immediate();
+  if (!result) return c.json({ error: 'Multiple IMAP accounts share a domain; resolve the conflict before importing' }, 409);
+  for (const id of result.migrated) evictClient(`imap:${id}`);
+  const { added, migrated } = result;
+  if (added || migrated.length) logActivity('green', `Worker domains: ${added} added, ${migrated.length} migrated`);
+  return c.json({ added, migrated: migrated.length, unchanged: domains.length - added - migrated.length });
 });
 
 imapRoutes.post('/imap/accounts', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const { host, port = 993, user, password, domain, tls = 1 } = body;
 
-  if (!host || !user || !password || !domain) {
+  if (!host || !user || !password || typeof domain !== 'string' || !domain.trim()) {
     return c.json({ error: 'Missing required fields: host, user, password, domain' }, 400);
+  }
+  if (domainDelivery(domain, 'auto') === 'worker' || accountsForDomain(domain).some(a => a.delivery === 'worker')) {
+    return c.json({ error: 'Domain uses Worker delivery' }, 409);
   }
 
   const db = getDb();
@@ -58,9 +121,25 @@ imapRoutes.post('/imap/accounts', async (c) => {
 imapRoutes.put('/imap/accounts/:id', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const db = getDb();
-  const existing = db.prepare(`SELECT id FROM imap_accounts WHERE id = ?`).get(c.req.param('id'));
+  const existing = getRow<PublicAccount>(db, `SELECT ${PUBLIC_COLUMNS} FROM imap_accounts WHERE id = ?`, c.req.param('id'));
   if (!existing) return c.json({ error: 'Account not found' }, 404);
-
+  if (!body || typeof body !== 'object' || (body.status !== undefined && !['active','inactive'].includes(body.status))) {
+    return c.json({ error: 'Invalid account update' }, 400);
+  }
+  if (body.delivery !== undefined) {
+    if (body.delivery !== 'imap' || Object.keys(body).length !== 1) return c.json({ error: 'Use worker-domains to switch to Worker' }, 400);
+    if (!existing.has_credentials) return c.json({ error: 'No saved IMAP account' }, 409);
+    db.prepare(`UPDATE imap_accounts SET delivery = 'imap' WHERE id = ?`).run(existing.id);
+    logActivity('blue', `Restored IMAP delivery for ${existing.domain}`);
+    return c.json({ ok: true });
+  }
+  if (domainDelivery(existing.domain, existing.delivery) === 'worker' && Object.keys(body).some(k => k !== 'status')) {
+    return c.json({ error: 'Worker domains only support status changes' }, 409);
+  }
+  if (body.domain !== undefined && (typeof body.domain !== 'string' || !body.domain.trim() ||
+      domainDelivery(body.domain, existing.delivery) === 'worker' || accountsForDomain(body.domain).some(a => a.delivery === 'worker'))) {
+    return c.json({ error: 'Invalid or Worker-managed domain' }, 409);
+  }
   const clause = buildSetClause(body, {
     host: (v) => v,
     user: (v) => v,
@@ -94,11 +173,12 @@ imapRoutes.post('/imap/accounts/:id/test', async (c) => {
   const db = getDb();
   const row = getRow<ImapAccountRow>(
     db,
-    `SELECT id, host, port, user, password, domain, tls FROM imap_accounts WHERE id = ?`,
+    `SELECT id, host, port, user, password, domain, tls, delivery FROM imap_accounts WHERE id = ?`,
     c.req.param('id'),
   );
   if (!row) return c.json({ error: 'Account not found' }, 404);
 
+  if (domainDelivery(row.domain, row.delivery) === 'worker') return c.json({ error: 'Worker delivery does not use IMAP' }, 409);
   const result = await testImapConnection({
     id: row.id,
     host: row.host,

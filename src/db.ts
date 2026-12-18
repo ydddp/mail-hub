@@ -211,8 +211,10 @@ CREATE TABLE IF NOT EXISTS inbound_messages (
 CREATE UNIQUE INDEX IF NOT EXISTS inbound_messages_source_recipient
   ON inbound_messages(recipient, source_message_id)
   WHERE source_message_id IS NOT NULL AND source_message_id != '';
-CREATE INDEX IF NOT EXISTS inbound_messages_recipient_received
-  ON inbound_messages(recipient, received_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS inbound_messages_recipient_arrival
+  ON inbound_messages(recipient, created_at DESC);
+CREATE INDEX IF NOT EXISTS inbound_messages_domain_arrival
+  ON inbound_messages(substr(recipient, instr(recipient, '@') + 1), created_at DESC);
 
 CREATE TABLE IF NOT EXISTS blocks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -463,6 +465,7 @@ export function initDb(): Database.Database {
     .run(new Date().toISOString());
 
   const migrations = [
+    `ALTER TABLE imap_accounts ADD COLUMN delivery TEXT NOT NULL DEFAULT 'auto' CHECK (delivery IN ('auto','imap','worker'))`,
     `ALTER TABLE outlook_accounts ADD COLUMN account_type TEXT NOT NULL DEFAULT 'short'`,
     `ALTER TABLE outlook_accounts ADD COLUMN last_checked_at TEXT`,
     `ALTER TABLE outlook_accounts ADD COLUMN used_services TEXT NOT NULL DEFAULT '[]'`,

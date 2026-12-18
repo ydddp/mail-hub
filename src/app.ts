@@ -554,6 +554,10 @@ PATCH  /api/yyds/accounts/wildcard      — Set wildcard support (body: { "keys"
 
 ### IMAP / Custom Domain Email
 
+Both Cloudflare Email Worker and traditional IMAP use provider "imap".
+Worker domains use the SMTP envelope recipient and read local mail only.
+Configure the Worker and Cloudflare catch-all outside Mail Hub before import.
+
 Connect your own domain email via IMAP. One IMAP account with catch-all
 enabled serves as a pool resource — the dispatcher invents an address
 under your domain for each inbox and sorts the shared mailbox by
@@ -568,7 +572,7 @@ to choose your own. Addresses in use by a live inbox are never reissued.
 
 Prerequisites (done outside Mail Hub):
   - A domain with catch-all email enabled
-  - IMAP credentials for that mailbox
+  - For traditional delivery only: IMAP credentials for that mailbox
 
 Usage:
   POST /api/inbox { "provider": "imap", "for": "twitter.com", "domain": "mydomain.com" }
@@ -582,11 +586,16 @@ user's own infrastructure).
 #### IMAP Pool Management (admin only)
 
 GET    /api/imap/stats                  — Pool statistics (total, active)
-GET    /api/imap/accounts               — List all accounts (password excluded)
+GET    /api/imap/accounts               — List delivery modes and inboundConfigured (no secrets)
+POST   /api/imap/worker-domains         — Import or migrate 1–500 domains; does not change Cloudflare
+       Body: { "domains": ["mydomain.com"], "active": true } (active applies to new domains only)
+       Returns: { added, migrated, unchanged }. Worker rows omit IMAP connection fields.
+       last_received_at is the latest retained Worker arrival (UTC) or null; not a routing check.
 POST   /api/imap/accounts               — Add an IMAP account
        Body: { "host", "port", "user", "password", "domain", "tls" }
 GET    /api/imap/accounts/:id           — Get account details
-PUT    /api/imap/accounts/:id           — Update account fields
+PUT    /api/imap/accounts/:id           — Update account fields; status active/inactive controls issuance
+       Send { "delivery": "imap" } alone to restore a saved IMAP account after rerouting mail.
 DELETE /api/imap/accounts/:id           — Remove an account
 POST   /api/imap/accounts/:id/test      — Test IMAP connection
 
@@ -598,7 +607,7 @@ POST   /api/imap/accounts/:id/test      — Test IMAP connection
 4. DELETE the inbox when you're done to free pool resources
 5. Handle 429 by waiting and retrying — the system manages per-provider rate limits automatically
 6. Use full domain names for "for" and "service" fields (e.g. "twitter.com", not "twitter")
-7. For IMAP: ensure catch-all is enabled and the IMAP account is active
+7. For domain mail: ensure catch-all points to the selected backend and issuance is active
    before relying on it for inbox creation
 `;
 

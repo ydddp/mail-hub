@@ -21,7 +21,7 @@ import { filterDashTable, switchAndCode, switchAndView, switchAndViewMailbox } f
 import { copyLlmsUrl, loadDocsMarkup, scrollDoc, toggleParentOpen } from './views/docs.js';
 import { copyGmailAliases, renderGmailAliases, toggleGmailRule } from './views/gmail-tool.js';
 import { addIcloudAccount, applyIcloudHostPreset, deleteIcloudAccount, generateIcloud, loadIcloudAccounts, loadIcloudAddresses, readIcloudMessage, refreshIcloudCookies, renderIcloudAccounts, renderIcloudAddresses, retireIcloudAddress, saveIcloudPoolSettings, srpAnswer, srpAnswerFrom, srpIcloudLogin, srpSendSms, suggestIcloudImapHost, testIcloudAccount, viewIcloudMailbox } from './views/icloud.js';
-import { addImapAccount, deleteImapAccount, deleteImapSelected, loadImapAccounts, testImapAccount, toggleAllImap } from './views/imap.js';
+import { importWorkerDomains, restoreImap, setDomainStatus, addImapAccount, deleteImapAccount, deleteImapSelected, loadImapAccounts, testImapAccount, toggleAllImap } from './views/imap.js';
 import { batchCloseInbox, batchReportInbox, closeInbox, createInbox, doClose, exitInboxDetail, fitMsgFrame, getCode, invalidateCodeView, loadEarlierMailbox, loadInboxes, readMailboxMessage, readMessage, reportInbox, resetCodeSession, toggleAllInbox, viewInbox, viewMailbox } from './views/inboxes.js';
 import { copyKeySecret, createKey, deleteKey, doDeleteKey, setKeyQuota, toggleKey, toggleKeySecret } from './views/keys.js';
 import { batchCheckOutlook, batchDeleteOutlook, batchRenewOutlook, checkSingleOl, closeOutlookOauthDialog, copyOutlookOauthPassword, copyOutlookOauthUrl, deleteOlAccount, doBatchDeleteOl, doDeleteOl, filterOlAccounts, importOutlook, loadOutlook, loadOutlookAccounts, placeOutlookOauthPanel, refreshOutlookOauthLink, renewSingleOl, saveOlSettings, startOutlookOauth, submitOutlookOauthFinalUrl, submitOutlookOauthModal, toggleAllOl, toggleOutlookNewPassword } from './views/outlook.js';
@@ -37,6 +37,7 @@ window.loadBlocksDebounced = debounce(loadBlocks, 200);
 // Every handler the markup names through data-on-* (js/core/actions.js); a name
 // missing here fails tests/admin-spa-actions.test.ts.
 actions({
+  importWorkerDomains, restoreImap, setDomainStatus,
   _changePageSize, _goPage, addBlock, addBlockRule, addIcloudAccount, addImapAccount, addSvcRule,
   answerConfirm, applyIcloudHostPreset, applyTplPreset, batchCheckOutlook, batchCheckYyds, retryOutlookUnknown,
   batchCloseInbox, batchDeleteOutlook, batchDeleteYyds, batchRenewOutlook, batchReportInbox,

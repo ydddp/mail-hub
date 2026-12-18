@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../src/config.js';
 import { getDb } from '../src/db.js';
-import { app } from './helpers/http.js';
+import { app, authHeaders, jsonHeaders } from './helpers/http.js';
+import { hashApiKey } from '../src/crypto.js';
 import { ImapProvider } from '../src/providers/imap.js';
 
 function insertInbox(id: string, address = 'abc123@amber-invoice.com'): void {
@@ -138,6 +139,121 @@ describe('Cloudflare inbound mail', () => {
     expect(list.status).toBe(200);
     await expect(list.json()).resolves.toMatchObject({ messages: [] });
     expect(imapRead).not.toHaveBeenCalled();
+  });
+
+  const importDomains = (domains: unknown, active = true, key = 'admin-secret') => app.request('/api/imap/worker-domains', {
+    method: 'POST', headers: jsonHeaders(key), body: JSON.stringify({ domains, active }),
+  });
+  const update = (id: string, body: object) => app.request(`/api/imap/accounts/${id}`, {
+    method: 'PUT', headers: jsonHeaders(), body: JSON.stringify(body),
+  });
+
+  it('imports without credentials, de-duplicates and pauses issuance without reopening IMAP', async () => {
+    const domains = [' New.Example.org ', 'new.example.org'];
+    expect((await importDomains(domains)).status).toBe(200);
+    expect((await importDomains(domains)).status).toBe(200);
+    const list = await app.request('/api/imap/accounts', { headers: authHeaders() });
+    const data = await list.json();
+    expect(data).toMatchObject({ inboundConfigured: true, accounts: [{ delivery: 'worker', domain: 'new.example.org', canRestoreImap: false }] });
+    expect(JSON.stringify(data)).not.toContain('inbound-secret');
+    const id = data.accounts[0].id;
+    const provider = new ImapProvider();
+    expect(await provider.getDomains()).toEqual(['new.example.org']);
+    const create = await app.request('/api/inbox', { method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ provider: 'imap', domain: 'new.example.org', for: 'mail.example.com' }) });
+    expect(create.status).toBe(201);
+    const inbox = await create.json();
+    expect(inbox.address).toMatch(/@new\.example\.org$/);
+    expect((await update(id, { delivery: 'imap' })).status).toBe(409);
+    expect((await update(id, { status: 'inactive' })).status).toBe(200);
+    expect(await provider.getDomains()).toEqual([]);
+    const spy = vi.spyOn(ImapProvider.prototype, 'getMessages');
+    expect((await app.request(`/api/inbox/${inbox.id}/messages`, { headers: authHeaders() })).status).toBe(200);
+    expect(spy).not.toHaveBeenCalled();
+    expect((await importDomains(['paused.test'], false)).status).toBe(200);
+    expect((await update(id, { status: 'active' })).status).toBe(200);
+    await expect(provider.createInbox({ domain: 'paused.test' })).rejects.toThrow(/not available/);
+    expect(await provider.getDomains()).toEqual(['new.example.org']);
+  });
+
+  it('migrates an existing account and its leases, suppresses Gmail tests and allows explicit rollback', async () => {
+    const db = getDb();
+    db.prepare(`INSERT INTO imap_accounts(id,host,user,password,domain) VALUES ('legacy','imap.gmail.com','old-user','old-password',' Amber-Invoice.COM ')`).run();
+    insertInbox('existing');
+    expect((await importDomains(['amber-invoice.com', 'other.example'], false)).status).toBe(200);
+    expect(await new ImapProvider().getDomains()).toEqual(['amber-invoice.com']);
+    const spy = vi.spyOn(ImapProvider.prototype, 'getMessages').mockResolvedValue([]);
+    const detail = vi.spyOn(ImapProvider.prototype, 'getMessage');
+    const get = (path: string) => app.request(`/api/${path}`, { headers: authHeaders() });
+    expect((await get('inbox/existing/code')).status).toBe(200);
+    expect((await get('inbox/existing/messages/1')).status).toBe(404);
+    expect(spy).not.toHaveBeenCalled();
+    expect(detail).not.toHaveBeenCalled();
+    expect((await app.request('/api/imap/accounts/legacy/test', { method: 'POST', headers: authHeaders() })).status).toBe(409);
+    for (const path of ['imap/accounts', 'imap/accounts/legacy']) {
+      const response = await (await get(path)).text();
+      expect(response).not.toMatch(/imap.gmail.com|old-user|old-password/);
+      expect(response).toContain('"delivery":"worker"');
+    }
+    expect((await update('legacy', { host: 'invalid' })).status).toBe(409);
+    config.inboundMailLocalOnlyDomains = ['amber-invoice.com'];
+    expect((await update('legacy', { delivery: 'imap' })).status).toBe(200);
+    expect((await get('inbox/existing/messages')).status).toBe(200);
+    expect(spy).toHaveBeenCalledOnce();
+    expect(db.prepare('SELECT host,password FROM imap_accounts WHERE id=?').get('legacy')).toEqual({ host: 'imap.gmail.com', password: 'old-password' });
+  });
+
+  it('matches legacy whitespace and reports only actual arrivals for the envelope domain', async () => {
+    const db = getDb();
+    db.prepare(`INSERT INTO imap_accounts(id,host,user,password,domain) VALUES ('old','h','u','p',?)`).run('\tAmber-Invoice.COM\n');
+    expect(await (await importDomains(['amber-invoice.com', 'other.test'], false)).json()).toEqual({ added: 1, migrated: 1, unchanged: 0 });
+    expect(await (await importDomains(['amber-invoice.com', 'other.test'])).json()).toEqual({ added: 0, migrated: 0, unchanged: 2 });
+    const response = await app.request('/internal/inbound-mail', { method: 'POST', headers: inboundHeaders('inbound-secret', 'hidden@other.test'), body: rawMail });
+    expect(response.status).toBe(200);
+    const { accounts } = await (await app.request('/api/imap/accounts', { headers: authHeaders() })).json();
+    expect(accounts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'old', last_received_at: null, status: 'active' }),
+      expect.objectContaining({ domain: 'other.test', last_received_at: expect.stringMatching(/Z$/), status: 'inactive' }),
+    ]));
+  });
+
+  it('normalizes legacy lease whitespace on both local read paths without relaxing envelope validation', async () => {
+    insertInbox('spaced', ' AbC123@ Amber-Invoice.com ');
+    await importDomains(['amber-invoice.com']);
+    const res = await app.request('/internal/inbound-mail', { method: 'POST', headers: inboundHeaders(), body: rawMail });
+    const { id } = await res.json();
+    for (const part of ['messages', `messages/${id}`, 'code']) {
+      const response = await app.request(`/api/inbox/spaced/${part}`, { headers: authHeaders() });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain(id);
+    }
+  });
+
+  it('uses server arrival, not sender Date, for Worker list, detail and code lease checks', async () => {
+    insertInbox('next');
+    await importDomains(['amber-invoice.com']);
+    const res = await app.request('/internal/inbound-mail', { method: 'POST', headers: inboundHeaders(), body: rawMail });
+    const { id } = await res.json();
+    getDb().prepare(`UPDATE inbound_messages SET created_at='2026-06-04 23:59:59' WHERE id=?`).run(id);
+    const read = (part: string) => app.request(`/api/inbox/next/${part}`, { headers: authHeaders() });
+    expect((await (await read('messages')).json()).messages).toEqual([]);
+    expect((await read(`messages/${id}`)).status).toBe(404);
+    expect((await (await read('code')).json()).codes).toEqual([]);
+    getDb().prepare(`UPDATE inbound_messages SET created_at='2026-06-05 00:01:00', received_at='2000-01-01T00:00:00Z' WHERE id=?`).run(id);
+    expect(await (await read('code?wait=true&timeout=1')).json()).toMatchObject({ messageId: id, receivedAt: '2026-06-05T00:01:00.000Z' });
+  });
+
+  it('keeps domain imports admin-only, configured and atomic', async () => {
+    getDb().prepare('INSERT INTO api_keys (key,name) VALUES (?,?)').run(hashApiKey('regular'), 'regular');
+    expect((await importDomains(['example.org'], true, 'regular')).status).toBe(403);
+    for (const bad of [[], 'example.org', ['ok.test', 'a@b.test'], ['*.example.org'], ['bad-.org'], [42]]) {
+      expect((await importDomains(bad)).status).toBe(400);
+    }
+    const secret = config.inboundMailSecret;
+    try {
+      config.inboundMailSecret = '';
+      expect((await importDomains(['ok.test'])).status).toBe(409);
+    } finally { config.inboundMailSecret = secret; }
+    expect(await new ImapProvider().getDomains()).toEqual([]);
   });
 
   it('rejects malformed envelope recipients before storing mail', async () => {

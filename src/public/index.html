@@ -80,7 +80,7 @@ try {
     </div>
     <div class="tooltip-wrap">
       <div class="nav-icon" data-view="imap"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg></div>
-      <span class="tooltip" data-i18n="nav.imap">IMAP 域名邮箱</span>
+      <span class="tooltip" data-i18n="nav.imap">域名邮箱</span>
     </div>
     <div class="tooltip-wrap">
       <div class="nav-icon" data-view="icloud"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19a4.5 4.5 0 0 0 .5-8.97A6 6 0 0 0 6.34 8.5 4.5 4.5 0 0 0 6.5 19Z"/><path d="m9 13 2 2 4-4"/></svg></div>
@@ -543,9 +543,9 @@ try {
 
     <div id="v-imap" class="view">
       <div class="page-header">
-        <div class="page-title-area"><h1 class="page-title" data-i18n="imap.title">IMAP 域名邮箱</h1></div>
+        <div class="page-title-area"><h1 class="page-title" data-i18n="imap.title">域名邮箱</h1></div>
         <div class="page-stats" aria-live="polite">
-          <span><span data-i18n="imap.total">总账号</span> <b id="imap-total">—</b></span>
+          <span><span data-i18n="imap.total">总配置</span> <b id="imap-total">—</b></span>
           <span><span data-i18n="common.active">活跃</span> <b id="imap-active">—</b></span>
           <span id="imap-status" class="is-bad" hidden></span>
         </div>
@@ -555,12 +555,26 @@ try {
         <div class="panel-header" data-on-click="toggleFoldPanel" data-args='["imap-config",{"$":"event"}]'>
           <div class="card-tabs" role="tablist">
             <span class="card-tab-ind" aria-hidden="true"></span>
+              <button class="card-tab" role="tab" data-tab="worker" data-on-click="selectConfigTab" data-args='["imap-config","worker"]'><span class="card-tab-label" data-i18n="imap.worker">Worker 域名</span></button>
               <button class="card-tab" role="tab" data-tab="add" data-on-click="selectConfigTab" data-args='["imap-config","add"]'><span class="card-tab-label" data-i18n="imap.add_account">添加 IMAP 账号</span></button>
           </div>
           <button class="fold-toggle" data-i18n-title="common.toggle" title="展开/收起" data-on-click="toggleFoldPanel" data-args='["imap-config"]'><span class="collapse-caret"></span></button>
         </div>
         <div class="fold-body">
-        <div class="config-pane fold-pad" role="tabpanel" data-pane="add">
+        <div class="config-pane fold-pad" role="tabpanel" data-pane="worker">
+          <div class="form-group">
+            <label for="worker-domains" data-i18n="imap.worker_label">导入或切换域名</label>
+            <textarea class="textarea" id="worker-domains" rows="3" placeholder="example.org&#10;mail.example.net" spellcheck="false"></textarea>
+            <span class="field-hint" data-i18n="imap.worker_hint">每行一个域名，也可用逗号分隔。先在 Cloudflare 将 catch-all 指向 Email Worker。导入只更新 Mail Hub，不修改 Cloudflare。</span>
+            <span class="field-hint" id="worker-config-status"></span>
+          </div>
+          <div class="pane-actions">
+            <label class="check-row"><input type="checkbox" id="worker-issue" checked><span data-i18n="imap.issue_new">新域名参与发号</span></label>
+            <span id="worker-result" class="form-hint" role="status"></span>
+            <button class="btn btn-primary" id="worker-import" disabled data-on-click="importWorkerDomains" data-i18n="imap.import">导入域名</button>
+          </div>
+        </div>
+        <div class="config-pane fold-pad" role="tabpanel" data-pane="add" hidden>
         <div class="form-row">
           <div class="form-group"><label data-i18n="common.host">主机</label><input id="imap-host" data-i18n-ph="imap.host_ph" placeholder="IMAP 服务器 (如 imap.gmail.com)"></div>
           <div class="form-group narrow"><label data-i18n="common.port">端口</label><input id="imap-port" type="number" value="993" data-i18n-ph="common.port" placeholder="端口"></div>
@@ -579,13 +593,13 @@ try {
 
       <div class="panel">
         <div class="panel-header">
-          <span class="panel-title" data-i18n="imap.accounts">账号列表</span>
+          <span class="panel-title" data-i18n="imap.accounts">收件配置</span>
           <div class="panel-actions">
             <button class="btn btn-sm btn-danger" data-on-click="deleteImapSelected" data-i18n="imap.batch_delete">批量删除</button>
           </div>
         </div>
         <div class="table-wrap"><table>
-          <thead><tr><th><input type="checkbox" id="imap-check-all" data-on-change="toggleAllImap" data-args='[{"$":"checked"}]'></th><th data-i18n="common.host">主机</th><th data-i18n="common.port">端口</th><th data-i18n="common.user">用户名</th><th data-i18n="common.domain">域名</th><th data-i18n="common.status">状态</th><th data-i18n="imap.tls">TLS</th><th data-i18n="imap.last_checked">最后检测</th><th data-i18n="common.actions">操作</th></tr></thead>
+          <thead><tr><th><input type="checkbox" id="imap-check-all" data-on-change="toggleAllImap" data-args='[{"$":"checked"}]'></th><th data-i18n="common.domain">域名</th><th data-i18n="imap.delivery">收件方式</th><th data-i18n="imap.issuance">发号</th><th data-i18n="imap.connection">连接信息</th><th data-i18n="common.actions">操作</th></tr></thead>
           <tbody id="imap-account-list"></tbody>
         </table></div>
       </div>

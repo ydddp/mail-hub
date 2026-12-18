@@ -5,10 +5,12 @@ import {
   testConnection,
   type ImapCreds,
 } from './imap-core.js';
-import { allRows, canonicalImapAddress, getDb, getRow, IMAP_ADDRESS_KEY_SQL, imapLeasesOverlap } from '../db.js';
+import { allRows, BLOCK_DOMAIN_SQL, canonicalImapAddress, getDb, getRow, IMAP_ADDRESS_KEY_SQL, imapLeasesOverlap } from '../db.js';
 import { ImapAddressConflictError, InvalidImapUsernameError, MessageNotFoundError, NoAssetCreatedError } from '../errors.js';
 import { randomString } from '../utils.js';
 import { randomUsername } from '../username-generator.js';
+import { isInboundMailLocalOnly } from '../config.js';
+import { getInboundMessage, listInboundMessages } from '../inbound-mail.js';
 
 interface ImapAccount {
   id: string;
@@ -21,10 +23,25 @@ interface ImapAccount {
   status: string;
 }
 
-function getActiveAccounts(): ImapAccount[] {
-  return allRows<ImapAccount>(
+// Explicit domain choices take precedence over the pre-console deployment flags.
+export function domainDelivery(domain: string, delivery: string): 'worker' | 'imap' | 'auto' {
+  if (delivery === 'worker' || delivery === 'imap') return delivery;
+  return isInboundMailLocalOnly(`@${domain}`) ? 'worker' : 'auto';
+}
+
+export function inboxDelivery(address: string) {
+  const domain = canonicalImapAddress(address.slice(address.lastIndexOf('@') + 1));
+  const row = getRow<{ delivery: string }>(getDb(),
+    `SELECT delivery FROM imap_accounts WHERE ${BLOCK_DOMAIN_SQL} = ? AND delivery != 'auto' LIMIT 1`, domain);
+  return domainDelivery(domain, row?.delivery ?? 'auto');
+}
+
+type DomainAccount = Pick<ImapAccount, 'id' | 'domain' | 'host'> & { delivery: string };
+
+function getActiveAccounts(): DomainAccount[] {
+  return allRows<DomainAccount>(
     getDb(),
-    `SELECT id, host, port, user, password, domain, tls, status FROM imap_accounts WHERE status = 'active'`,
+    `SELECT id, domain, host, delivery FROM imap_accounts WHERE status = 'active'`,
   );
 }
 
@@ -36,7 +53,7 @@ function getAccountById(id: string): ImapAccount | undefined {
   );
 }
 
-function getAccountByDomain(domain: string): ImapAccount | undefined {
+function getAccountByDomain(domain: string): DomainAccount | undefined {
   const canonical = canonicalImapAddress(domain);
   return getActiveAccounts().find((account) => canonicalImapAddress(account.domain) === canonical);
 }
@@ -89,6 +106,7 @@ function addressTaken(address: string): boolean {
 }
 
 function assertUnambiguousAddress(inbox: InboxData): void {
+  if (!inbox.address.trim()) throw new MessageNotFoundError();
   const db = getDb();
   const leases = allRows<{
     id: string; status: string; created_at: string; closed_at: string | null; expires_at: string | null; quarantined: number;
@@ -127,7 +145,7 @@ export function assertImapInboxReadable(inbox: InboxData): void {
 export class ImapProvider extends BaseProvider {
   meta = {
     name: PROVIDER.IMAP,
-    displayName: 'IMAP / 域名邮箱',
+    displayName: '域名邮箱 / Worker · IMAP',
     type: 'api' as const,
     tier: 'free' as const,
     trustLevel: 10,
@@ -148,12 +166,14 @@ export class ImapProvider extends BaseProvider {
 
   async createInbox(opts?: { domain?: string; username?: string }): Promise<InboxData> {
     const specifiedUsername = opts && Object.hasOwn(opts, 'username') ? normalizeUsername(opts.username) : undefined;
-    let account: ImapAccount | undefined;
+    let account: DomainAccount | undefined;
 
     if (opts?.domain) {
       account = getAccountByDomain(opts.domain);
+      if (!account && inboxDelivery(`@${opts.domain}`) === 'worker') {
+        throw new NoAssetCreatedError('Requested Worker domain is not available');
+      }
     }
-
     if (!account) {
       const accounts = getActiveAccounts();
       if (accounts.length === 0) throw new NoAssetCreatedError('No active IMAP accounts configured');
@@ -173,13 +193,14 @@ export class ImapProvider extends BaseProvider {
         domain,
       },
       provider: this.meta.name,
-      apiBase: `imap://${account.host}`,
+      apiBase: domainDelivery(domain, account.delivery) === 'worker' ? 'worker://inbound' : `imap://${account.host}`,
     };
   }
 
   async getMessages(inbox: InboxData): Promise<Message[]> {
     assertUnambiguousAddress(inbox);
     const address = canonicalImapAddress(inbox.address);
+    if (inboxDelivery(address) === 'worker') return listInboundMessages(address);
     const account = getAccountById(inbox.authData.imapAccountId);
     if (!account) throw new Error(`IMAP account ${inbox.authData.imapAccountId} not found`);
     // Junk too: a catch-all domain forwarded into someone else's mailbox is
@@ -194,6 +215,11 @@ export class ImapProvider extends BaseProvider {
   async getMessage(inbox: InboxData, messageId: string): Promise<MessageDetail> {
     assertUnambiguousAddress(inbox);
     const address = canonicalImapAddress(inbox.address);
+    if (inboxDelivery(address) === 'worker') {
+      const local = getInboundMessage(address, messageId);
+      if (!local) throw new MessageNotFoundError();
+      return local;
+    }
     const account = getAccountById(inbox.authData.imapAccountId);
     if (!account) throw new Error(`IMAP account ${inbox.authData.imapAccountId} not found`);
     // A UID names a message in the whole catch-all mailbox, not in this inbox.

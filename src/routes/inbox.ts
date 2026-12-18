@@ -11,15 +11,14 @@ import { isMessageWithinInboxLifetime, parseInboxTimestamp, parseStoredInbox, re
 import type { BaseProvider, MailboxScanControl, MailboxScanMeta, Message, MessageDetail } from '../providers/base.js';
 import { MESSAGE_RECIPIENTS, PROVIDER } from '../providers/base.js';
 import { stripPlusTag } from '../providers/outlook.js';
-import { assertImapInboxReadable } from '../providers/imap.js';
+import { assertImapInboxReadable, inboxDelivery } from '../providers/imap.js';
 import { canonicalBlockDomain, foldAsciiCase } from '../mail-address.js';
 import { currentReadBudget, readDelay, runReadOperation, withReadBudget } from '../read-budget.js';
 import type { AdminEnv } from './admin.js';
 import { createLogger } from '../logger.js';
 import { errorMessage, httpStatus, ImapAddressConflictError, InvalidImapUsernameError, MessageNotFoundError, retryAfterHeader } from '../errors.js';
 import { parseClampedInt } from '../utils.js';
-import { isInboundMailLocalOnly } from '../config.js';
-import { getInboundMessage, listInboundMessages } from '../inbound-mail.js';
+import { getInboundMessage, INBOUND_MESSAGE_ID_PREFIX, listInboundMessages } from '../inbound-mail.js';
 
 const log = createLogger('inbox-route');
 
@@ -154,18 +153,11 @@ async function readProvider<T>(providerName: string, read: () => Promise<T>): Pr
 
 function localInboundMessages(row: InboxDataRow): Message[] | undefined {
   if (row.provider !== PROVIDER.IMAP) return undefined;
+  const mode = inboxDelivery(row.address);
+  if (mode === 'imap') return undefined;
   assertImapInboxReadable(rowToInboxData(row));
-  const localOnly = isInboundMailLocalOnly(row.address);
-  try {
-    const messages = listInboundMessages(row.address);
-    // During migration, an empty local mailbox falls back to IMAP. Once the
-    // Cloudflare Worker is live and local-only mode is enabled for this domain,
-    // an empty result is authoritative and must not touch Gmail.
-    return localOnly || messages.length > 0 ? messages : undefined;
-  } catch (error) {
-    if (localOnly) throw new MessageNotFoundError();
-    return undefined;
-  }
+  const messages = listInboundMessages(row.address);
+  return mode === 'worker' || messages.length > 0 ? messages : undefined;
 }
 
 async function readMessages(providerName: string, provider: BaseProvider, row: InboxDataRow): Promise<Message[]> {
@@ -177,15 +169,12 @@ async function readMessages(providerName: string, provider: BaseProvider, row: I
 async function readMessage(providerName: string, provider: BaseProvider, row: InboxDataRow, messageId: string): Promise<MessageDetail> {
   if (providerName === PROVIDER.IMAP) {
     assertImapInboxReadable(rowToInboxData(row));
-    const localOnly = isInboundMailLocalOnly(row.address);
-    try {
+    if (messageId.startsWith(INBOUND_MESSAGE_ID_PREFIX)) {
       const local = getInboundMessage(row.address, messageId);
-      if (local) return local;
-    } catch (error) {
-      if (localOnly) throw new MessageNotFoundError();
+      if (!local) throw new MessageNotFoundError();
+      return local;
     }
-    // Local-only mode must never turn an old/guessed ID into a Gmail read.
-    if (localOnly || messageId.startsWith('inbound:')) throw new MessageNotFoundError();
+    if (inboxDelivery(row.address) === 'worker') throw new MessageNotFoundError();
   }
   return readProvider(providerName, () => provider.getMessage(rowToInboxData(row), messageId));
 }

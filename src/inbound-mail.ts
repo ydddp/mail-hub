@@ -20,7 +20,7 @@ interface StoredInboundMessage {
   excerpt: string;
   text: string;
   html: string;
-  received_at: string;
+  created_at: string;
 }
 
 function cleanHeader(value: unknown, maxLength = 2048): string {
@@ -61,7 +61,8 @@ function toMessage(row: StoredInboundMessage): Message {
     from: row.from_address,
     subject: row.subject,
     excerpt: row.excerpt,
-    receivedAt: row.received_at,
+    // A sender-controlled Date must never decide which tenant owns a message.
+    receivedAt: row.created_at,
   };
 }
 
@@ -103,12 +104,13 @@ export async function ingestInboundMail(raw: Uint8Array, metadata: InboundMailMe
 }
 
 export function listInboundMessages(address: string): Message[] {
-  const recipient = canonicalRecipient(address);
+  // Stored leases can predate validation. Use the same key as the IMAP claim check.
+  const recipient = canonicalImapAddress(address);
   const rows = getDb().prepare(`
-    SELECT id, recipient, from_address, subject, excerpt, text, html, received_at
+    SELECT id, recipient, from_address, subject, excerpt, created_at
     FROM inbound_messages
     WHERE recipient = ?
-    ORDER BY received_at DESC, id DESC
+    ORDER BY created_at DESC, rowid DESC
     LIMIT 100
   `).all(recipient) as StoredInboundMessage[];
   return rows.reverse().map(toMessage);
@@ -116,9 +118,9 @@ export function listInboundMessages(address: string): Message[] {
 
 export function getInboundMessage(address: string, id: string): MessageDetail | undefined {
   if (!id.startsWith(INBOUND_MESSAGE_ID_PREFIX)) return undefined;
-  const recipient = canonicalRecipient(address);
+  const recipient = canonicalImapAddress(address);
   const row = getRow<StoredInboundMessage>(getDb(), `
-    SELECT id, recipient, from_address, subject, excerpt, text, html, received_at
+    SELECT id, recipient, from_address, subject, excerpt, text, html, created_at
     FROM inbound_messages
     WHERE id = ? AND recipient = ?
   `, id, recipient);

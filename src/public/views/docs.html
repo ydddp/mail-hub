@@ -66,7 +66,8 @@
             <a href="#doc-yd-wildcard" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-patch">PATCH</span><span data-i18n="docs.nav_yd_wildcard">Wildcard 设置</span></a>
           </div>
           <div class="docs-nav-group">
-            <div class="docs-nav-group-title" data-i18n="docs.imap_pool">IMAP 域名邮箱</div>
+            <div class="docs-nav-group-title" data-i18n="docs.imap_pool">域名邮箱</div>
+            <a href="#doc-im-worker" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-post">POST</span><span data-i18n="imap.worker">Worker 域名</span></a>
             <a href="#doc-im-stats" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-get">GET</span><span data-i18n="docs.nav_im_stats">池统计</span></a>
             <a href="#doc-im-list" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-get">GET</span><span data-i18n="docs.nav_im_list">账号列表</span></a>
             <a href="#doc-im-list-one" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-get">GET</span><span data-i18n="docs.nav_im_list_one">账号详情</span></a>
@@ -1160,8 +1161,23 @@
 
           <!-- ── IMAP 域名邮箱 ── -->
           <div class="docs-section">
-            <h2 data-i18n="docs.imap_title">IMAP 域名邮箱</h2>
+            <h2 data-i18n="docs.imap_title">域名邮箱</h2>
             <p data-i18n-html="docs.imap_desc">通过 IMAP 连接你自己的域名邮箱，利用 catch-all 机制为每个收件箱生成一个地址，再按收件人从共用邮箱里分拣，因此一个邮箱可同时支撑多个收件箱。生成的地址是人名形态（<code>nathanlambert@</code>、<code>lisa.chen@</code>、<code>d_watson91@</code>）而非随机字符串，已被占用的地址不会重复发放；传 <code>username</code> 可自己指定。添加账号后，在创建邮箱时指定 <code>provider: "imap"</code> 即可通过自己的域名收验证码。所有 IMAP 管理接口仅限管理员调用。</p>
+
+            <div class="docs-endpoint" id="doc-im-worker">
+              <div class="docs-endpoint-header" data-on-click="toggleParentOpen" data-args='[{"$":"el"}]'>
+                <span class="method-tag m-post">POST</span>
+                <span class="path">/api/imap/worker-domains</span>
+                <span class="desc" data-i18n="imap.worker">Worker 域名</span>
+              </div>
+              <div class="docs-endpoint-body">
+                <div class="docs-note" data-i18n="docs.worker_desc">仅管理员。先配置 Cloudflare 路由，再在 Mail Hub 导入域名。</div>
+                <div class="docs-label" data-i18n="docs.req_body_json">请求体 (JSON)</div>
+                <pre class="docs-code">{ "domains": ["mydomain.com", "mail.mydomain.net"], "active": true }</pre>
+                <div class="docs-label" data-i18n="docs.response_200">响应 200</div>
+                <pre class="docs-code">{ "added": 1, "migrated": 1, "unchanged": 0 }</pre>
+              </div>
+            </div>
 
             <div class="docs-endpoint" id="doc-im-stats">
               <div class="docs-endpoint-header" data-on-click="toggleParentOpen" data-args='[{"$":"el"}]'>
