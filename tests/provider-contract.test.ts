@@ -14,8 +14,9 @@ describe('provider contract helper', () => {
     })));
     vi.stubGlobal('fetch', fetchMock);
     await expectProviderContract(new TemplateProvider(cfg));
-    // One explicit create and one message read; domain discovery is local.
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // One explicit create, one message read, and (for TempMail.lol v3) one
+    // upstream inbox delete; domain discovery is local.
+    expect(fetchMock).toHaveBeenCalledTimes(name === 'tempmail-lol' ? 3 : 2);
   });
 
   it('documents the shared expectations for future mail channels', async () => {

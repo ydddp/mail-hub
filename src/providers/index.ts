@@ -31,10 +31,23 @@ function seedBuiltinTemplates(): void {
   const db = getDb();
   for (const entry of BUILTIN_TEMPLATES) {
     const cfg = entry.config;
-    const existing = db.prepare(`SELECT name FROM template_providers WHERE name = ?`).get(cfg.name);
+    const existing = db.prepare(`SELECT name, config_json FROM template_providers WHERE name = ?`).get(cfg.name) as { name: string; config_json: string } | undefined;
     if (!existing) {
       db.prepare(`INSERT INTO template_providers (name, config_json, enabled) VALUES (?, ?, ?)`)
         .run(cfg.name, JSON.stringify(cfg), entry.defaultEnabled === false ? 0 : 1);
+      continue;
+    }
+
+    const stored = JSON.parse(existing.config_json) as Partial<TemplateProviderConfig>;
+    // Built-ins are seeded only once, so an existing installation would stay
+    // on the retired v2 contract forever. Migrate only the recognizable stock
+    // template and retain an operator-entered API key if one already exists.
+    if (cfg.name === 'tempmail-lol' && stored.apiBase === 'https://api.tempmail.lol/v2' && stored.create?.path === '/inbox/create') {
+      const migrated = structuredClone(cfg);
+      const oldKey = stored.auth?.value;
+      if (typeof oldKey === 'string' && oldKey.trim()) migrated.auth.value = oldKey;
+      db.prepare(`UPDATE template_providers SET config_json = ?, updated_at = datetime('now') WHERE name = ?`)
+        .run(JSON.stringify(migrated), cfg.name);
     }
   }
 }

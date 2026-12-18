@@ -164,13 +164,62 @@ describe('template write retry safety', () => {
   });
 });
 
+describe('TempMail.lol API v3 contract', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps already-issued v2 inboxes readable after the template migrates', async () => {
+    const cfg = structuredClone(BUILTIN_TEMPLATES.find(entry => entry.config.name === 'tempmail-lol')!.config);
+    const fetchMock = vi.fn(async () => Response.json({ emails: [{ from: 'sender@example.test', subject: 'Code', body: '482913', date: 1715200000000 }] }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const provider = new TemplateProvider(cfg);
+    const inbox = { address: 'legacy@example.test', provider: cfg.name, apiBase: 'https://api.tempmail.lol/v2', authData: { token: 'legacy-token' } };
+    await expect(provider.getMessages(inbox)).resolves.toMatchObject([{ id: '1715200000000', subject: 'Code' }]);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://api.tempmail.lol/v2/inbox?token=legacy-token');
+    await provider.deleteInbox(inbox);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the API key only for account creation and tokenized inbox endpoints afterward', async () => {
+    const cfg = structuredClone(BUILTIN_TEMPLATES.find(entry => entry.config.name === 'tempmail-lol')!.config);
+    cfg.auth.value = 'test-api-key';
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({
+        address: 'ci@upstream.example.test', token: 'inbox-token', created_at: '2026-07-16T00:22:22.000Z',
+        expires_at: 1784269342568, expired: false, webhook_configured: false,
+      }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ emails: [{ id: 'm1', from: 'sender@example.test', subject: 'Code', body: '482913', html: '<b>482913</b>', date: 1784161342000 }] }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const provider = new TemplateProvider(cfg);
+    const inbox = await provider.createInbox({ username: 'ci' });
+    expect(fetchMock.mock.calls[0][0]).toBe('https://api.tempmail.lol/v3/inboxes');
+    const createInit = fetchMock.mock.calls[0][1] as RequestInit;
+    expect(new Headers(createInit.headers).get('Authorization')).toBe('Bearer test-api-key');
+    expect(JSON.parse(String(createInit.body))).toEqual({ community: true, prefix: 'ci' });
+    expect(inbox).toMatchObject({ address: 'ci@upstream.example.test', authData: { token: 'inbox-token' } });
+
+    await expect(provider.getMessages(inbox)).resolves.toMatchObject([{ id: 'm1', from: 'sender@example.test', subject: 'Code' }]);
+    expect(fetchMock.mock.calls[1][0]).toBe('https://api.tempmail.lol/v3/inboxes/inbox-token/emails');
+    const messageInit = fetchMock.mock.calls[1][1] as RequestInit;
+    expect(new Headers(messageInit.headers).get('Authorization')).toBeNull();
+    await expect(provider.getMessage(inbox, 'm1')).resolves.toMatchObject({ id: 'm1', text: '482913' });
+
+    await provider.deleteInbox(inbox);
+    expect(fetchMock.mock.calls[2][0]).toBe('https://api.tempmail.lol/v3/inboxes/inbox-token');
+    const deleteInit = fetchMock.mock.calls[2][1] as RequestInit;
+    expect(new Headers(deleteInit.headers).get('Authorization')).toBeNull();
+  });
+});
+
 describe('template message timestamp contract', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it.each([true, false])('reads TempMail.lol milliseconds with legacy config=%s', async (legacy) => {
     const cfg = structuredClone(BUILTIN_TEMPLATES.find(entry => entry.config.name === 'tempmail-lol')!.config);
     if (legacy) { delete cfg.messages.timestampFormat; delete cfg.messageDetail.timestampFormat; }
-    const raw = { from: 'sender@example.test', subject: 'code', body: '123456', date: 1715200000000 };
+    const raw = { id: '1715200000000', from: 'sender@example.test', subject: 'code', body: '123456', date: 1715200000000 };
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ emails: [raw] }))));
     const provider = new TemplateProvider(cfg);
     const inbox = {address:'test@example.test',provider:cfg.name,apiBase:cfg.apiBase,authData:{token:'test'}};

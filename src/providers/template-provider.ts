@@ -86,7 +86,7 @@ export interface TemplateProviderConfig {
     method?: string;
     body?: JsonMap;
     bodyType?: 'json' | 'form';
-    authFrom: 'provider' | 'inbox';
+    authFrom: 'provider' | 'inbox' | 'none';
     authField?: string;
     resultPath?: string;
     itemMapping: {
@@ -107,7 +107,7 @@ export interface TemplateProviderConfig {
     method?: string;
     body?: JsonMap;
     bodyType?: 'json' | 'form';
-    authFrom: 'provider' | 'inbox';
+    authFrom: 'provider' | 'inbox' | 'none';
     authField?: string;
     responseMapping: {
       id: string;
@@ -122,7 +122,7 @@ export interface TemplateProviderConfig {
   deleteInbox?: {
     path: string;
     method: string;
-    authFrom: 'provider' | 'inbox';
+    authFrom: 'provider' | 'inbox' | 'none';
     authField?: string;
   };
 }
@@ -175,6 +175,17 @@ export class TemplateProvider extends BaseProvider {
   meta: ProviderMeta;
   private cfg: TemplateProviderConfig;
 
+  private isLegacyTempMailV2(inbox?: InboxData): boolean {
+    return this.cfg.name === 'tempmail-lol' && Boolean(inbox?.apiBase?.endsWith('/v2'));
+  }
+
+  private messageMapping(inbox: InboxData): TemplateProviderConfig['messages']['itemMapping'] {
+    if (!this.isLegacyTempMailV2(inbox)) return this.cfg.messages.itemMapping;
+    // Active inboxes created before the v3 migration still return v2 emails,
+    // whose stable identifier was the date rather than an id field.
+    return { ...this.cfg.messages.itemMapping, id: 'date' };
+  }
+
   private messageTime(item: unknown, path: string, format?: TimestampFormat): string {
     // Older builtin rows map mail_date (only HH:mm:ss). The API also returns
     // the complete Unix timestamp. Respect custom mappings on edited rows.
@@ -214,8 +225,9 @@ export class TemplateProvider extends BaseProvider {
     return this.cfg.domains.mode;
   }
 
-  private buildGlobalHeaders(): Record<string, string> {
+  private buildGlobalHeaders(includeAuth = true): Record<string, string> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json', ...this.cfg.extraHeaders };
+    if (!includeAuth) return headers;
     const { auth } = this.cfg;
     if (auth.type === 'bearer' && auth.value) headers['Authorization'] = `Bearer ${auth.value}`;
     else if (auth.type === 'header' && auth.headerName && auth.value) headers[auth.headerName] = auth.value;
@@ -229,9 +241,17 @@ export class TemplateProvider extends BaseProvider {
     return headers;
   }
 
-  private buildUrl(path: string, vars: Record<string, string>, authFrom?: 'provider' | 'inbox', inbox?: InboxData): string {
+  private buildEndpointHeaders(authFrom: 'provider' | 'inbox' | 'none', inbox: InboxData, authField?: string): Record<string, string> {
+    if (authFrom === 'inbox') return this.buildInboxHeaders(inbox, authField);
+    return this.buildGlobalHeaders(authFrom === 'provider');
+  }
+
+  private buildUrl(path: string, vars: Record<string, string>, authFrom?: 'provider' | 'inbox' | 'none', inbox?: InboxData): string {
     const base = inbox?.apiBase || this.cfg.apiBase;
-    let url = base + interpolate(path, vars);
+    const legacyPath = this.isLegacyTempMailV2(inbox) && path === '/inboxes/{{token}}/emails'
+      ? '/inbox?token={{token}}'
+      : path;
+    let url = base + interpolate(legacyPath, vars);
     if (authFrom === 'provider' && this.cfg.auth.type === 'query' && this.cfg.auth.queryParam && this.cfg.auth.value) {
       const sep = url.includes('?') ? '&' : '?';
       url += `${sep}${this.cfg.auth.queryParam}=${encodeURIComponent(this.cfg.auth.value)}`;
@@ -442,6 +462,10 @@ export class TemplateProvider extends BaseProvider {
     for (const endpoint of [this.cfg.messages, ...(this.cfg.messageDetail.fromList ? [] : [this.cfg.messageDetail]), this.cfg.deleteInbox]) {
       if (endpoint?.authFrom === 'inbox') credentialFields.add(endpoint.authField || 'token');
     }
+    // `token` is also a credential when the endpoint puts it in the URL
+    // (for example TempMail v3), so it must remain a non-numeric string even
+    // when the endpoint intentionally sends no Authorization header.
+    if (Object.hasOwn(mapping, 'token')) credentialFields.add('token');
     const required = new Set([...Object.keys(mapping), ...(requireInboxAuth ? credentialFields : [])]);
     for (const key of required) {
       // Validate the raw mapping so a number cannot become a valid token by
@@ -457,9 +481,10 @@ export class TemplateProvider extends BaseProvider {
 
   async getMessages(inbox: InboxData): Promise<Message[]> {
     const { messages } = this.cfg;
+    const itemMapping = this.messageMapping(inbox);
     const vars = { ...inbox.authData, address: inbox.address };
     const url = this.buildUrl(messages.path, vars, messages.authFrom, inbox);
-    const headers = messages.authFrom === 'inbox' ? this.buildInboxHeaders(inbox, messages.authField) : this.buildGlobalHeaders();
+    const headers = this.buildEndpointHeaders(messages.authFrom, inbox, messages.authField);
     const rawBody = messages.body ? interpolateBody(messages.body, vars) : undefined;
     const serialized = rawBody ? serializeBody(rawBody, messages.bodyType) : undefined;
     if (serialized) headers['Content-Type'] = serialized.contentType;
@@ -468,14 +493,14 @@ export class TemplateProvider extends BaseProvider {
     const items = resolvePath(data, messages.resultPath || '$root');
     if (!Array.isArray(items)) throw new Error('Template message list is invalid');
     const result = items.map((item) => {
-      const id = isMessageObject(item) ? readMessageId(resolvePath(item, messages.itemMapping.id)) : undefined;
+      const id = isMessageObject(item) ? readMessageId(resolvePath(item, itemMapping.id)) : undefined;
       if (id === undefined) throw new Error('Template message list item is invalid');
       return {
         id,
-        from: String(resolvePath(item, messages.itemMapping.from) || ''),
-        subject: String(resolvePath(item, messages.itemMapping.subject) || ''),
-        excerpt: mappedBody(item, messages.itemMapping).excerpt,
-        receivedAt: this.messageTime(item, messages.itemMapping.receivedAt, messages.timestampFormat),
+        from: String(resolvePath(item, itemMapping.from) || ''),
+        subject: String(resolvePath(item, itemMapping.subject) || ''),
+        excerpt: mappedBody(item, itemMapping).excerpt,
+        receivedAt: this.messageTime(item, itemMapping.receivedAt, messages.timestampFormat),
       };
     });
     // A partial/invalid response must never replace the last validated list.
@@ -507,9 +532,9 @@ export class TemplateProvider extends BaseProvider {
         await this.getMessages(inbox);
         cached = this._lastMessagesByInbox.get(key);
       }
-      const item = cached?.find((message) => String(resolvePath(message, messages.itemMapping.id)) === messageId);
+      const item = cached?.find((message) => String(resolvePath(message, this.messageMapping(inbox).id)) === messageId);
       if (!item) throw new MessageNotFoundError();
-      const im = messages.itemMapping;
+      const im = this.messageMapping(inbox);
       return {
         id: messageId,
         from: String(resolvePath(item, im.from) || ''),
@@ -521,7 +546,7 @@ export class TemplateProvider extends BaseProvider {
 
     const vars = { ...inbox.authData, address: inbox.address, messageId };
     const url = this.buildUrl(messageDetail.path, vars, messageDetail.authFrom, inbox);
-    const headers = messageDetail.authFrom === 'inbox' ? this.buildInboxHeaders(inbox, messageDetail.authField) : this.buildGlobalHeaders();
+    const headers = this.buildEndpointHeaders(messageDetail.authFrom, inbox, messageDetail.authField);
     const rawBody = messageDetail.body ? interpolateBody(messageDetail.body, vars) : undefined;
     const serialized = rawBody ? serializeBody(rawBody, messageDetail.bodyType) : undefined;
     if (serialized) headers['Content-Type'] = serialized.contentType;
@@ -542,11 +567,13 @@ export class TemplateProvider extends BaseProvider {
   }
 
   async deleteInbox(inbox: InboxData): Promise<void> {
-    if (!this.cfg.deleteInbox) return;
+    // v2 had no inbox-delete endpoint. Keep already-issued v2 inboxes
+    // readable after the template row is migrated to the v3 contract.
+    if (this.isLegacyTempMailV2(inbox) || !this.cfg.deleteInbox) return;
     const del = this.cfg.deleteInbox;
     const vars = { ...inbox.authData, address: inbox.address };
     const url = this.buildUrl(del.path, vars, del.authFrom, inbox);
-    const headers = del.authFrom === 'inbox' ? this.buildInboxHeaders(inbox, del.authField) : this.buildGlobalHeaders();
+    const headers = this.buildEndpointHeaders(del.authFrom, inbox, del.authField);
     await fetchWithTimeout(url, { method: del.method, headers, retryMode: 'never' });
   }
 }

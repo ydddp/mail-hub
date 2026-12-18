@@ -319,7 +319,7 @@ describe('template test retains created assets', () => {
       save(cfg);
       const fetch = vi.fn(async (url: string, options?: RequestInit) => {
         expect(options?.method).not.toBe('DELETE');
-        if (String(url).includes('/messages') || String(url).includes('/inbox?')) {
+        if (String(url).includes('/messages') || String(url).includes('/emails') || String(url).includes('/inbox?')) {
           if (outcome === 'read failure') throw new Error('private-message-read-secret');
           return new Response('{"hydra:member":[],"emails":[]}');
         }

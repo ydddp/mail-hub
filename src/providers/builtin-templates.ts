@@ -55,12 +55,15 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
       rateLimit: { createPerMinute: 6, pollPerMinute: 10 },
       retention: '1h',
       features: { customUsername: true, pollInbox: true, attachments: false },
-      apiBase: 'https://api.tempmail.lol/v2',
-      auth: { type: 'none' },
+      apiBase: 'https://api.tempmail.lol/v3',
+      // The key is intentionally left empty in source. Configure it in the
+      // built-in provider editor after obtaining it from TempMail.lol.
+      auth: { type: 'bearer' },
       domains: { mode: 'from_create' },
-      create: { path: '/inbox/create', method: 'POST', body: { community: true, prefix: '{{username}}', domain: '{{domain}}' }, responseMapping: { address: 'address', authData: { token: 'token' } }, expiresIn: 3600 },
-      messages: { timestampFormat: 'unix_milliseconds', path: '/inbox?token={{token}}', method: 'GET', authFrom: 'inbox', authField: 'token', resultPath: 'emails', itemMapping: { id: 'date', from: 'from', subject: 'subject', excerpt: 'body', receivedAt: 'date', text: 'body', html: 'html' } },
-      messageDetail: { timestampFormat: 'unix_milliseconds', fromList: true, path: '', method: 'GET', authFrom: 'inbox', responseMapping: { id: 'date', from: 'from', subject: 'subject', text: 'body', html: 'html', receivedAt: 'date' } },
+      create: { path: '/inboxes', method: 'POST', body: { community: true, prefix: '{{username}}' }, responseMapping: { address: 'address', authData: { token: 'token' } }, expiresIn: 3600 },
+      messages: { timestampFormat: 'unix_milliseconds', path: '/inboxes/{{token}}/emails', method: 'GET', authFrom: 'none', resultPath: 'emails', itemMapping: { id: 'id', from: 'from', subject: 'subject', excerpt: 'body', receivedAt: 'date', text: 'body', html: 'html' } },
+      messageDetail: { timestampFormat: 'unix_milliseconds', fromList: true, path: '', method: 'GET', authFrom: 'none', responseMapping: { id: 'id', from: 'from', subject: 'subject', text: 'body', html: 'html', receivedAt: 'date' } },
+      deleteInbox: { path: '/inboxes/{{token}}', method: 'DELETE', authFrom: 'none' },
     },
   },
   {

@@ -3,11 +3,32 @@ import { getDb, getRow } from '../src/db.js';
 import { rateLimiter } from '../src/rate-limiter.js';
 import { BUILTIN_TEMPLATES } from '../src/providers/builtin-templates.js';
 import { registry } from '../src/providers/registry.js';
+import { registerAllProviders } from '../src/providers/index.js';
 import { TemplateProvider } from '../src/providers/template-provider.js';
 import { app, jsonHeaders } from './helpers/http.js';
 
 describe('provider configuration routes', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('migrates the persisted TempMail.lol template from v2 to v3 without losing a configured key', () => {
+    const legacy = structuredClone(BUILTIN_TEMPLATES.find(entry => entry.config.name === 'tempmail-lol')!.config);
+    legacy.apiBase = 'https://api.tempmail.lol/v2';
+    legacy.auth = { type: 'bearer', value: 'preserve-this-key' };
+    legacy.create.path = '/inbox/create';
+    legacy.messages.path = '/inbox?token={{token}}';
+    getDb().prepare('UPDATE template_providers SET config_json = ? WHERE name = ?').run(JSON.stringify(legacy), 'tempmail-lol');
+
+    registry.clear();
+    registerAllProviders();
+
+    const row = getRow<{ config_json: string }>(getDb(), 'SELECT config_json FROM template_providers WHERE name = ?', 'tempmail-lol');
+    const migrated = JSON.parse(row!.config_json) as typeof legacy;
+    expect(migrated.apiBase).toBe('https://api.tempmail.lol/v3');
+    expect(migrated.auth).toEqual({ type: 'bearer', value: 'preserve-this-key' });
+    expect(migrated.create.path).toBe('/inboxes');
+    expect(migrated.messages.path).toBe('/inboxes/{{token}}/emails');
+    expect(migrated.messageDetail.fromList).toBe(true);
+  });
 
   const fromCreateNames = ['tempmail-lol', 'tempmail-ing', 'runtime-from-create'];
   const readCases = fromCreateNames.flatMap(name => ['active', 'disabled', 'cooldown'].map(state => ({ name, state })));
