@@ -19,6 +19,24 @@ function paginateTable(key, allRows, renderFn, containerId) {
   _renderPager(key, containerId, allRows.length);
 }
 
+async function paginateRemote(key, fetchPage, renderFn, containerId, isCurrent = () => true) {
+  const size = getPageSize();
+  if (!_pageState[key]) _pageState[key] = { page: 1 };
+  const st = _pageState[key];
+  const page = Math.max(1, st.page || 1);
+  st.loading = true;
+  const request = (st.request || 0) + 1;
+  st.request = request;
+  const data = await fetchPage(page, size);
+  if (!isCurrent() || st.request !== request) return;
+  st.loading = false;
+  st.page = Math.max(1, Number(data.page) || page);
+  st.total = Math.max(0, Number(data.total) || 0);
+  renderFn(data.inboxes || data.rows || [], data);
+  _pageCache[key] = { remote: true, fetchPage, renderFn, containerId, isCurrent };
+  _renderPager(key, containerId, st.total);
+}
+
 function _renderPager(key, containerId, total) {
   const el = document.getElementById(containerId);
   if (!el) return;
@@ -39,6 +57,13 @@ function _renderPager(key, containerId, total) {
 function _goPage(key, page) {
   const c = _pageCache[key];
   if (!c) return;
+  if (c.remote) {
+    const totalPages = Math.max(1, Math.ceil((_pageState[key]?.total || 0) / getPageSize()));
+    if (!_pageState[key]) _pageState[key] = { page: 1 };
+    _pageState[key].page = Math.max(1, Math.min(page, totalPages));
+    paginateRemote(key, c.fetchPage, c.renderFn, c.containerId, c.isCurrent).catch(error => console.error(error));
+    return;
+  }
   const size = getPageSize();
   const totalPages = Math.max(1, Math.ceil(c.data.length / size));
   if (!_pageState[key]) _pageState[key] = { page: 1 };
@@ -50,7 +75,8 @@ function _changePageSize(n) {
   setPageSize(n);
   for (const [key, c] of Object.entries(_pageCache)) {
     _pageState[key] = { page: 1 };
-    paginateTable(key, c.data, c.renderFn, c.containerId);
+    if (c.remote) paginateRemote(key, c.fetchPage, c.renderFn, c.containerId, c.isCurrent).catch(error => console.error(error));
+    else paginateTable(key, c.data, c.renderFn, c.containerId);
   }
 }
-export { _changePageSize, _goPage, _pageState, getPageSize, paginateTable };
+export { _changePageSize, _goPage, _pageState, getPageSize, paginateRemote, paginateTable };

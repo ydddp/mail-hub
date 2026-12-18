@@ -23,7 +23,7 @@ import { copyGmailAliases, renderGmailAliases, toggleGmailRule } from './views/g
 import { addIcloudAccount, applyIcloudHostPreset, deleteIcloudAccount, generateIcloud, loadIcloudAccounts, loadIcloudAddresses, readIcloudMessage, refreshIcloudCookies, renderIcloudAccounts, renderIcloudAddresses, retireIcloudAddress, saveIcloudPoolSettings, srpAnswer, srpAnswerFrom, srpIcloudLogin, srpSendSms, suggestIcloudImapHost, testIcloudAccount, viewIcloudMailbox } from './views/icloud.js';
 import { workerStep, copyWorkerField } from './views/worker-setup.js';
 import { importWorkerDomains, restoreImap, setDomainStatus, addImapAccount, deleteImapAccount, deleteImapSelected, loadImapAccounts, testImapAccount, toggleAllImap } from './views/imap.js';
-import { batchCloseInbox, batchReportInbox, closeInbox, createInbox, doClose, exitInboxDetail, fitMsgFrame, getCode, invalidateCodeView, loadEarlierMailbox, loadInboxes, readMailboxMessage, readMessage, reportInbox, resetCodeSession, toggleAllInbox, viewInbox, viewMailbox } from './views/inboxes.js';
+import { batchCloseInbox, batchReportInbox, closeInbox, closeInboxHistory, createInbox, doClose, exitInboxDetail, fitMsgFrame, getCode, invalidateCodeView, loadEarlierMailbox, loadInboxHistory, loadInboxes, readMailboxMessage, readMessage, reportInbox, resetCodeSession, toggleAllInbox, viewInbox, viewMailbox } from './views/inboxes.js';
 import { copyKeySecret, createKey, deleteKey, doDeleteKey, setKeyQuota, toggleKey, toggleKeySecret } from './views/keys.js';
 import { batchCheckOutlook, batchDeleteOutlook, batchRenewOutlook, checkSingleOl, closeOutlookOauthDialog, copyOutlookOauthPassword, copyOutlookOauthUrl, deleteOlAccount, doBatchDeleteOl, doDeleteOl, filterOlAccounts, importOutlook, loadOutlook, loadOutlookAccounts, placeOutlookOauthPanel, refreshOutlookOauthLink, renewSingleOl, saveOlSettings, startOutlookOauth, submitOutlookOauthFinalUrl, submitOutlookOauthModal, toggleAllOl, toggleOutlookNewPassword } from './views/outlook.js';
 import { addSvcRule, moveDispatch, moveSvcRule, removeSvcRule, resetDispatchOrder, runDispatchPreview, saveDispatchOrder, saveServiceDispatch, setAutoDispatch, setServiceDispatchMode, setSvcRuleOthers, showDomains, showProviderDetail, toggleProvider } from './views/providers.js';
@@ -42,7 +42,7 @@ actions({
   _changePageSize, _goPage, addBlock, addBlockRule, addIcloudAccount, addImapAccount, addSvcRule,
   answerConfirm, applyIcloudHostPreset, applyTplPreset, batchCheckOutlook, batchCheckYyds, retryOutlookUnknown,
   batchCloseInbox, batchDeleteOutlook, batchDeleteYyds, batchRenewOutlook, batchReportInbox,
-  checkForUpdates, checkSingleOl, checkSingleYd, clickById, closeInbox, closeOutlookOauthDialog, closeServiceDetail,
+  checkForUpdates, checkSingleOl, checkSingleYd, clickById, closeInbox, closeInboxHistory, closeOutlookOauthDialog, closeServiceDetail,
   copyGmailAliases, copyKeySecret, copyLlmsUrl, copyOutlookOauthPassword, copyOutlookOauthUrl, copyText, createInbox,
   createKey, deleteBackup, deleteBlock, deleteIcloudAccount, deleteImapAccount, deleteImapSelected,
   deleteKey, deleteOlAccount, deleteRule, deleteTpl, deleteYdAccount, doBatchDeleteOl,
@@ -50,7 +50,7 @@ actions({
   editTpl, exitInboxDetail, filterDashTableDebounced: window.filterDashTableDebounced,
   filterOlAccounts, filterServices, fitMsgFrame, generateIcloud, getCode, resetCodeSession, hideDialog,
   hideTplEditor, importOutlook, importYyds, loadBlocksDebounced: window.loadBlocksDebounced,
-  loadEarlierMailbox, loadDocsMarkup, loadIcloudAccounts, loadIcloudAddresses, loadImapAccounts, loadInboxes,
+  loadEarlierMailbox, loadDocsMarkup, loadIcloudAccounts, loadIcloudAddresses, loadImapAccounts, loadInboxHistory, loadInboxes,
   loadOutlook, loadOutlookAccounts, loadServiceDetail, loadYyds, moveDispatch, moveSvcRule,
   openConfigTab, readIcloudMessage, readMailboxMessage, readMessage, refreshCurrentView,
   refreshIcloudCookies, refreshOutlookOauthLink, removeSvcRule, renderGmailAliases, renderIcloudAccounts,

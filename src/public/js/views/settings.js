@@ -8,6 +8,7 @@ import { _isAdmin } from '../shell/session.js';
 // ─── Settings ───
 let _settingsSaveTimer = null;
 let _settingsLoading = false;
+let _savedSettings = {};
 
 function currentSettingsPayload() {
   return {
@@ -17,6 +18,8 @@ function currentSettingsPayload() {
     retention_activity_days: document.getElementById('set-retention-activity').value || '30',
     retention_faillog_days: document.getElementById('set-retention-fail').value || '7',
     retention_inbox_days: document.getElementById('set-retention-inbox').value || '7',
+    retention_history_days: document.getElementById('set-retention-history').value || '0',
+    retention_inbound_days: document.getElementById('set-retention-inbound').value || '2',
     proxy_url: document.getElementById('set-proxy-url').value.trim(),
     batch_concurrency: document.getElementById('set-batch-concurrency').value || '5',
   };
@@ -38,6 +41,9 @@ async function loadSettings() {
     document.getElementById('set-retention-activity').value = s.retention_activity_days || '30';
     document.getElementById('set-retention-fail').value = s.retention_faillog_days || '7';
     document.getElementById('set-retention-inbox').value = s.retention_inbox_days || '7';
+    document.getElementById('set-retention-history').value = s.retention_history_days || '0';
+    document.getElementById('set-retention-inbound').value = s.retention_inbound_days || '2';
+    _savedSettings = { ...s };
     document.getElementById('set-proxy-url').value = s.proxy_url || '';
     document.getElementById('set-batch-concurrency').value = s.batch_concurrency || '5';
     _proxyEnvUrl = settingsData.env?.proxyUrl || '';
@@ -72,7 +78,7 @@ function updateProxySource() {
 function resetProxyUrl() {
   document.getElementById('set-proxy-url').value = '';
   updateProxySource();
-  saveSettings();
+  saveSettings('proxy_url');
 }
 
 function renderShortcuts() {
@@ -88,12 +94,33 @@ function renderShortcuts() {
   document.getElementById('shortcuts-list').innerHTML = list;
 }
 
-function saveSettings() {
+function saveSettings(settingKey = null) {
   if (_settingsLoading) return;
+  const activeId = document.activeElement?.id;
+  const keyById = {
+    'set-backup-enabled': 'backup_enabled', 'set-backup-interval': 'backup_interval_hours',
+    'set-backup-max': 'backup_max_count', 'set-retention-activity': 'retention_activity_days',
+    'set-retention-fail': 'retention_faillog_days', 'set-retention-inbox': 'retention_inbox_days',
+    'set-retention-history': 'retention_history_days', 'set-retention-inbound': 'retention_inbound_days',
+    'set-proxy-url': 'proxy_url', 'set-batch-concurrency': 'batch_concurrency',
+  };
+  const key = settingKey || keyById[activeId];
+  const payload = currentSettingsPayload();
+  const update = key && payload[key] !== undefined ? { [key]: payload[key] } : payload;
   clearTimeout(_settingsSaveTimer);
   _settingsSaveTimer = setTimeout(async () => {
     try {
-      await api('/admin/settings', { method: 'PATCH', body: JSON.stringify({ settings: currentSettingsPayload() }) });
+      if (key === 'retention_history_days') {
+        const rank = { '0': 0, '90': 1, '365': 2, '-1': 3 };
+        const oldRank = rank[_savedSettings.retention_history_days ?? '0'] ?? 0;
+        const newRank = rank[update[key]] ?? 0;
+        if (newRank < oldRank && !await confirmDialog(t('settings.retention_confirm'))) {
+          await loadSettings();
+          return;
+        }
+      }
+      await api('/admin/settings', { method: 'PATCH', body: JSON.stringify({ settings: update }) });
+      Object.assign(_savedSettings, update);
       toast(t('toast.settings_saved'));
     } catch (e) { toast(e.message, 'error'); loadSettings(); }
   }, 500);

@@ -1,18 +1,21 @@
 // js/views/inboxes.js — inboxes and inbox detail view.
 import { addActivity } from '../components/activity.js';
 import { _syncAllCheckRows } from '../components/drag-select.js';
-import { _pageState, paginateTable } from '../components/pagination.js';
+import { _pageState, paginateRemote, paginateTable } from '../components/pagination.js';
 import { resetScopeIndicator, syncScopeIndicator } from '../components/scope-tabs.js';
 import { EL, on } from '../core/actions.js';
-import { api, apiAllInboxes } from '../core/api.js';
+import { api } from '../core/api.js';
 import { codeSession } from '../core/code-session.js';
 import { hideDialog, showDialog } from '../core/dialog.js';
 import { t } from '../core/i18n.js';
 import { motionDelay, prefersReducedMotion } from '../core/motion.js';
 import { compareMailReceived, emptyStateRow, esc, escAttr, fmtTime, iconBtn, inboxStatusBadge, mailTime, mailTooltipPosition, renderLoading, targetEl, toast } from '../core/util.js';
 import { loadDashboard } from './dashboard.js';
+import { _isAdmin } from '../shell/session.js';
 // ─── Inboxes ───
 let _allInboxes = [];
+let _inboxLoadVersion = 0;
+let _historyLoadVersion = 0;
 
 function renderInboxTable(rows) {
   document.getElementById('inbox-list').innerHTML = rows.length ? rows.map(i => `
@@ -38,18 +41,66 @@ function renderInboxTable(rows) {
 }
 
 async function loadInboxes() {
+  const version = ++_inboxLoadVersion;
   const status = document.getElementById('filter-status').value;
   const provider = document.getElementById('filter-provider').value;
-  let url = '/inboxes?';
-  if (status) url += `status=${status}&`;
-  if (provider) url += `provider=${provider}&`;
+  const query = document.getElementById('inbox-search')?.value.trim() || '';
+  const params = new URLSearchParams();
+  if (status) params.set('status', status);
+  if (provider) params.set('provider', provider);
+  if (query) params.set('q', query);
+  delete _pageState['inbox'];
   renderLoading('inbox-list', 7);
   try {
-    const data = await apiAllInboxes(url);
-    _allInboxes = data.inboxes || [];
-    delete _pageState['inbox'];
-    paginateTable('inbox', _allInboxes, renderInboxTable, 'inbox-pager');
-  } catch (e) { toast(e.message, 'error'); }
+    await paginateRemote('inbox', (page, pageSize) => {
+      params.set('page', String(page));
+      params.set('pageSize', String(pageSize));
+      return api(`/inboxes?${params}`);
+    }, rows => {
+      if (version !== _inboxLoadVersion) return;
+      _allInboxes = rows;
+      renderInboxTable(rows);
+    }, 'inbox-pager', () => version === _inboxLoadVersion);
+  } catch (e) {
+    if (version === _inboxLoadVersion) toast(e.message, 'error');
+  }
+}
+
+async function loadInboxHistory() {
+  if (!_isAdmin) { toast('Admin access required', 'error'); return; }
+  const version = ++_historyLoadVersion;
+  document.getElementById('inbox-list-panel').hidden = true;
+  document.getElementById('inbox-history-panel').hidden = false;
+  const query = document.getElementById('inbox-history-search')?.value.trim() || '';
+  const params = new URLSearchParams();
+  if (query) params.set('q', query);
+  delete _pageState['history'];
+  renderLoading('inbox-history-list', 5);
+  try {
+    await paginateRemote('history', (page, pageSize) => {
+      params.set('page', String(page));
+      params.set('pageSize', String(pageSize));
+      return api(`/inbox-history?${params}`);
+    }, rows => {
+      if (version !== _historyLoadVersion) return;
+      document.getElementById('inbox-history-list').innerHTML = rows.length ? rows.map(row => `<tr>
+        <td class="mono fs-sm">${esc(row.address)}</td>
+        <td class="text-2">${esc(row.provider)}</td>
+        <td>${targetEl(row.target_service)}</td>
+        <td class="time">${fmtTime(row.created_at, 'date')}</td>
+        <td class="time">${fmtTime(row.archived_at, 'date')}</td>
+      </tr>`).join('') : emptyStateRow(5, t('common.no_data'));
+    }, 'inbox-history-pager', () => version === _historyLoadVersion);
+  } catch (e) {
+    if (version === _historyLoadVersion) toast(e.message, 'error');
+  }
+}
+
+function closeInboxHistory() {
+  _historyLoadVersion++;
+  document.getElementById('inbox-history-panel').hidden = true;
+  document.getElementById('inbox-list-panel').hidden = false;
+  loadInboxes();
 }
 
 async function createInbox(prefix) {
@@ -674,4 +725,4 @@ async function batchReportInbox(outcome) {
   toast(msg, fail ? 'warn' : 'success');
   loadInboxes();
 }
-export { batchCloseInbox, batchReportInbox, clearCodeSession, closeInbox, collapseOwnMessage, createInbox, deferredLoading, doClose, enterInboxDetail, exitInboxDetail, fadeOutDetail, fitMsgFrame, getCode, invalidateCodeView, loadEarlierMailbox, loadInboxes, msgRow, msgTableHead, readMailboxMessage, readMessage, renderDetailError, renderMessage, reportInbox, resetCodeSession, toggleAllInbox, viewInbox, viewMailbox };
+export { batchCloseInbox, batchReportInbox, clearCodeSession, closeInbox, closeInboxHistory, collapseOwnMessage, createInbox, deferredLoading, doClose, enterInboxDetail, exitInboxDetail, fadeOutDetail, fitMsgFrame, getCode, invalidateCodeView, loadEarlierMailbox, loadInboxHistory, loadInboxes, msgRow, msgTableHead, readMailboxMessage, readMessage, renderDetailError, renderMessage, reportInbox, resetCodeSession, toggleAllInbox, viewInbox, viewMailbox };

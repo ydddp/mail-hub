@@ -21,28 +21,6 @@ async function api(path, opts = {}) {
   return data;
 }
 
-// GET /api/inboxes is server-paginated (default pageSize 50, max 100) while the
-// tables here paginate client-side over a full array. Without this, the UI
-// silently showed only the newest 50 rows and the pager reported 50 as the
-// total. Walk the pages using the `total` the endpoint returns.
-async function apiAllInboxes(path) {
-  // Callers build query strings that can end in '?' or '&'; normalize so the
-  // paging params always append cleanly.
-  const base = path.replace(/[?&]+$/, '');
-  const sep = base.includes('?') ? '&' : '?';
-  const PAGE_SIZE = 100;
-  const first = await api(`${base}${sep}page=1&pageSize=${PAGE_SIZE}`);
-  const rows = first.inboxes || [];
-  const total = Number(first.total);
-  if (!Number.isFinite(total) || total <= rows.length) return { ...first, inboxes: rows };
-  const lastPage = Math.ceil(total / PAGE_SIZE);
-  const rest = await Promise.all(
-    Array.from({ length: lastPage - 1 }, (_, i) => api(`${base}${sep}page=${i + 2}&pageSize=${PAGE_SIZE}`)),
-  );
-  for (const page of rest) rows.push(...(page.inboxes || []));
-  return { ...first, inboxes: rows };
-}
-
 // Short requests track durable batch jobs independently of the current view.
 const poolJobs = new Map();
 const poolJobPollers = new Map();
@@ -181,4 +159,4 @@ function stopPoolJobPolling() {
     lockPoolActions(pool, false);
   }
 }
-export { api, apiAllInboxes, beginPoolJob, restorePoolJob, retryOutlookUnknown, stopPoolJobPolling };
+export { api, beginPoolJob, restorePoolJob, retryOutlookUnknown, stopPoolJobPolling };
