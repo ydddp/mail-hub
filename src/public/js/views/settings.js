@@ -6,46 +6,39 @@ import { t } from '../core/i18n.js';
 import { esc, fmtBytes, fmtTime, iconBtn, renderEmpty, renderLoading, toast } from '../core/util.js';
 import { _isAdmin } from '../shell/session.js';
 // ─── Settings ───
-let _settingsSaveTimer = null;
-let _settingsLoading = false;
+let _settingsVersion = 0;
 let _savedSettings = {};
+const settingFields = {
+  'set-backup-enabled': 'backup_enabled', 'set-backup-interval': 'backup_interval_hours',
+  'set-backup-max': 'backup_max_count', 'set-retention-activity': 'retention_activity_days',
+  'set-retention-fail': 'retention_faillog_days', 'set-retention-inbox': 'retention_inbox_days',
+  'set-retention-history': 'retention_history_days', 'set-retention-inbound': 'retention_inbound_days',
+  'set-proxy-url': 'proxy_url', 'set-batch-concurrency': 'batch_concurrency',
+};
 
-function currentSettingsPayload() {
-  return {
-    backup_enabled: document.getElementById('set-backup-enabled').checked ? '1' : '0',
-    backup_interval_hours: document.getElementById('set-backup-interval').value || '6',
-    backup_max_count: document.getElementById('set-backup-max').value || '5',
-    retention_activity_days: document.getElementById('set-retention-activity').value || '30',
-    retention_faillog_days: document.getElementById('set-retention-fail').value || '7',
-    retention_inbox_days: document.getElementById('set-retention-inbox').value || '7',
-    retention_history_days: document.getElementById('set-retention-history').value || '0',
-    retention_inbound_days: document.getElementById('set-retention-inbound').value || '2',
-    proxy_url: document.getElementById('set-proxy-url').value.trim(),
-    batch_concurrency: document.getElementById('set-batch-concurrency').value || '5',
-  };
+function showSetting(field, value) {
+  if (field.type === 'checkbox') field.checked = value === '1';
+  else field.value = value;
+  if (field.id === 'set-proxy-url') updateProxySource();
 }
 
 async function loadSettings() {
   if (!_isAdmin) return;
-  _settingsLoading = true;
+  const version = ++_settingsVersion;
+  for (const id of Object.keys(settingFields)) document.getElementById(id).disabled = true;
+  loadBackups().catch(e => toast(e.message, 'error'));
   try {
     const [settingsData, infoData] = await Promise.all([
       api('/admin/settings'),
       api('/admin/system-info'),
-      loadBackups(),
     ]);
-    const s = settingsData.settings || {};
-    document.getElementById('set-backup-enabled').checked = s.backup_enabled !== '0';
-    document.getElementById('set-backup-interval').value = s.backup_interval_hours || '6';
-    document.getElementById('set-backup-max').value = s.backup_max_count || '5';
-    document.getElementById('set-retention-activity').value = s.retention_activity_days || '30';
-    document.getElementById('set-retention-fail').value = s.retention_faillog_days || '7';
-    document.getElementById('set-retention-inbox').value = s.retention_inbox_days || '7';
-    document.getElementById('set-retention-history').value = s.retention_history_days || '0';
-    document.getElementById('set-retention-inbound').value = s.retention_inbound_days || '2';
-    _savedSettings = { ...s };
-    document.getElementById('set-proxy-url').value = s.proxy_url || '';
-    document.getElementById('set-batch-concurrency').value = s.batch_concurrency || '5';
+    if (version !== _settingsVersion) return;
+    _savedSettings = settingsData.settings;
+    for (const [id, key] of Object.entries(settingFields)) {
+      const field = document.getElementById(id);
+      showSetting(field, _savedSettings[key]);
+      field.disabled = false;
+    }
     _proxyEnvUrl = settingsData.env?.proxyUrl || '';
     if (_proxyEnvUrl) {
       document.getElementById('set-proxy-url').placeholder = _proxyEnvUrl;
@@ -55,8 +48,6 @@ async function loadSettings() {
     renderShortcuts();
   } catch (e) {
     toast(e.message, 'error');
-  } finally {
-    _settingsLoading = false;
   }
 }
 
@@ -78,7 +69,7 @@ function updateProxySource() {
 function resetProxyUrl() {
   document.getElementById('set-proxy-url').value = '';
   updateProxySource();
-  saveSettings('proxy_url');
+  return saveSettings.call(document.getElementById('set-proxy-url'));
 }
 
 function renderShortcuts() {
@@ -94,36 +85,40 @@ function renderShortcuts() {
   document.getElementById('shortcuts-list').innerHTML = list;
 }
 
-function saveSettings(settingKey = null) {
-  if (_settingsLoading) return;
-  const activeId = document.activeElement?.id;
-  const keyById = {
-    'set-backup-enabled': 'backup_enabled', 'set-backup-interval': 'backup_interval_hours',
-    'set-backup-max': 'backup_max_count', 'set-retention-activity': 'retention_activity_days',
-    'set-retention-fail': 'retention_faillog_days', 'set-retention-inbox': 'retention_inbox_days',
-    'set-retention-history': 'retention_history_days', 'set-retention-inbound': 'retention_inbound_days',
-    'set-proxy-url': 'proxy_url', 'set-batch-concurrency': 'batch_concurrency',
-  };
-  const key = settingKey || keyById[activeId];
-  const payload = currentSettingsPayload();
-  const update = key && payload[key] !== undefined ? { [key]: payload[key] } : payload;
-  clearTimeout(_settingsSaveTimer);
-  _settingsSaveTimer = setTimeout(async () => {
-    try {
-      if (key === 'retention_history_days') {
-        const rank = { '0': 0, '90': 1, '365': 2, '-1': 3 };
-        const oldRank = rank[_savedSettings.retention_history_days ?? '0'] ?? 0;
-        const newRank = rank[update[key]] ?? 0;
-        if (newRank < oldRank && !await confirmDialog(t('settings.retention_confirm'))) {
-          await loadSettings();
-          return;
-        }
-      }
-      await api('/admin/settings', { method: 'PATCH', body: JSON.stringify({ settings: update }) });
-      Object.assign(_savedSettings, update);
-      toast(t('toast.settings_saved'));
-    } catch (e) { toast(e.message, 'error'); loadSettings(); }
-  }, 500);
+// Delegated actions bind `this` to the field, even when blur moved focus.
+async function saveSettings() {
+  const field = this;
+  const key = settingFields[field.id];
+  if (!key || field.disabled || !_isAdmin) return;
+  const value = field.type === 'checkbox' ? String(Number(field.checked)) : field.value.trim();
+  const old = _savedSettings[key];
+  if (value === old) return;
+  if (!field.reportValidity() || (field.type === 'number' && !value)) {
+    showSetting(field, old);
+    return;
+  }
+  const version = _settingsVersion;
+  const body = { settings: { [key]: value } };
+  field.disabled = true;
+  try {
+    const days = n => n === '-1' ? Infinity : Number(n);
+    if (key.startsWith('retention_') && days(value) < days(old)) {
+      const msg = key === 'retention_history_days' ? 'settings.retention_confirm' : 'settings.shorten';
+      const confirmed = await confirmDialog(t('settings.retention_title'), t(msg));
+      if (version !== _settingsVersion) return;
+      if (!confirmed) { showSetting(field, old); return; }
+      if (key === 'retention_history_days') body.confirmHistoryFrom = old;
+    }
+    const result = await api('/admin/settings', { method: 'PATCH', body: JSON.stringify(body) });
+    if (version !== _settingsVersion) return;
+    _savedSettings[key] = result.settings[key];
+    showSetting(field, _savedSettings[key]);
+    toast(t('toast.settings_saved'));
+  } catch (e) {
+    if (version === _settingsVersion) { toast(e.message, 'error'); await loadSettings(); }
+  } finally {
+    if (version === _settingsVersion) field.disabled = false;
+  }
 }
 
 async function triggerBackup() {

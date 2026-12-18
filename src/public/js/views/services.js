@@ -10,12 +10,19 @@ import { loadServiceDispatch } from './providers.js';
 // ─── Services ───
 let _allServices = [];
 let _detailVersion = 0;
+let _listVersion = 0;
+let _selectedService = null;
+let _returnFocus;
+let _returnScroll = 0;
 
 async function loadServices() {
   if (!_isAdmin) return;
+  if (_selectedService !== null) return loadServiceDetail(_selectedService);
+  const version = ++_listVersion;
   renderLoading('svc-list', 9);
   try {
     const data = await api('/services');
+    if (version !== _listVersion) return;
     const s = data.summary || {};
     // Running totals are history, not something to act on, so none takes a colour.
     setCount(document.getElementById('svc-total'), s.totalServices ?? null);
@@ -24,9 +31,8 @@ async function loadServices() {
     setCount(document.getElementById('svc-discards'), s.totalDiscards ?? null);
     setCount(document.getElementById('svc-blocks'), s.totalBlocks ?? null);
     _allServices = data.services || [];
-    delete _pageState['svc'];
-    paginateTable('svc', _allServices, renderServiceList, 'svc-pager');
-  } catch (e) { toast(e.message, 'error'); }
+    filterServices();
+  } catch (e) { if (version === _listVersion) toast(e.message, 'error'); }
 }
 
 function renderServiceList(rows) {
@@ -59,11 +65,16 @@ function filterServices() {
 }
 
 function closeServiceDetail() {
+  if (_selectedService === null) return false;
   _detailVersion++;
+  _selectedService = null;
+  document.getElementById('v-services').classList.remove('detail-mode');
   const area = document.getElementById('svc-detail-area');
   area.hidden = true;
   area.innerHTML = '';
   document.getElementById('svc-list-panel').hidden = false;
+  document.querySelector('.main').scrollTop = _returnScroll;
+  (_returnFocus?.isConnected ? _returnFocus : document.getElementById('svc-search')).focus({ preventScroll: true });
   return false;
 }
 
@@ -73,8 +84,18 @@ function renderDetailRows(id, rows, emptyKey, renderRow, columns) {
 }
 
 async function loadServiceDetail(name) {
+  if (!_isAdmin) return;
   const version = ++_detailVersion;
   const area = document.getElementById('svc-detail-area');
+  const main = document.querySelector('.main');
+  if (_selectedService === null) {
+    _returnFocus = document.activeElement;
+    _returnScroll = main.scrollTop;
+  }
+  _selectedService = name;
+  document.getElementById('v-services').classList.add('detail-mode');
+  document.getElementById('svc-back').focus({ preventScroll: true });
+  main.scrollTop = 0;
   document.getElementById('svc-list-panel').hidden = true;
   area.hidden = false;
   area.innerHTML = '<div class="svc-loading">' + (t('common.loading') || 'Loading...') + '</div>';
@@ -101,38 +122,47 @@ async function loadServiceDetail(name) {
           <div class="panel-actions">${iconBtn('x', t('common.close'), on('click', 'closeServiceDetail'), 'blue')}</div>
         </div>
         ${statsLine}
-        <div class="panel-body"><h4 class="fs-md fw-semibold text-2">${t('svc.recent_inboxes', { n: counts.inboxes })}</h4></div>
+        <div class="panel-body"><h4 id="svc-heading-inboxes" class="fs-md fw-semibold text-2">${t('svc.recent_inboxes', { n: counts.inboxes })}</h4></div>
         <div class="table-wrap"><table><thead><tr><th>${t('common.address')}</th><th>${t('common.provider')}</th><th>${t('common.status')}</th><th>${t('common.created')}</th></tr></thead><tbody id="svc-d-inboxes"></tbody></table></div>
         <div id="svc-d-inboxes-pager"></div>
       </div>
       <div class="panel"><div class="panel-header"><span class="panel-title">${esc(t('dispatch.svc_title'))}</span></div><div id="svc-dispatch"><div class="dispatch-note">${t('common.loading') || 'Loading...'}</div></div></div>
       <div class="panel">
-        <div class="panel-header"><span class="panel-title tone-bad">${t('svc.failures_title', { n: counts.failures })}</span></div>
+        <div class="panel-header"><span id="svc-heading-failures" class="panel-title tone-bad">${t('svc.failures_title', { n: counts.failures })}</span></div>
         <div class="table-wrap"><table><thead><tr><th>${t('common.provider')}</th><th>${t('common.domain')}</th><th>${t('common.time')}</th></tr></thead><tbody id="svc-d-failures"></tbody></table></div>
         <div id="svc-d-failures-pager"></div>
       </div>
       <div class="panel">
-        <div class="panel-header"><span class="panel-title tone-warn">${t('svc.blocks_title', { n: counts.blocks })}</span></div>
+        <div class="panel-header"><span id="svc-heading-blocks" class="panel-title tone-warn">${t('svc.blocks_title', { n: counts.blocks })}</span></div>
         <div class="table-wrap"><table><thead><tr><th>${t('common.domain')}</th><th>${t('common.provider')}</th><th>${t('block.time')}</th><th>${t('block.reason')}</th></tr></thead><tbody id="svc-d-blocks"></tbody></table></div>
         <div id="svc-d-blocks-pager"></div>
       </div>`;
     delete _pageState['svc-d-inboxes']; delete _pageState['svc-d-failures']; delete _pageState['svc-d-blocks'];
     loadServiceDispatch(name);
     const endpoint = (pageKey, page, size) => api(`/services/${encodeURIComponent(name)}?pageSize=${size}&${pageKey}=${page}`);
-    const first = (rows, total, key, field) => (page, size) => page === 1
-      ? Promise.resolve({ page: 1, total, rows })
-      : endpoint(key, page, size).then(result => ({ page, total: result.counts?.[field] ?? total, rows: result[field] || [] }));
+    const section = (field, key, label, render) => {
+      let initial = true;
+      const fetchPage = async (page, size) => {
+        const reuse = initial && page === 1 && size === pageSize;
+        initial = false;
+        const result = reuse ? data : await endpoint(key, page, size);
+        return { page: result.pages[field], total: result.counts[field], rows: result[field] };
+      };
+      return paginateRemote(`svc-d-${field}`, fetchPage, (rows, page) => {
+        document.getElementById(`svc-heading-${field}`).textContent = t(label, { n: page.total });
+        render(rows);
+      }, `svc-d-${field}-pager`, () => version === _detailVersion);
+    };
     const inboxRender = rows => renderDetailRows('svc-d-inboxes', rows, 'common.no_data', i => `<tr><td class="mono">${esc(i.address)}</td><td class="text-2">${esc(i.provider)}</td><td>${inboxStatusBadge(i.status)}</td><td class="time">${fmtTime(i.created_at, 'date')}</td></tr>`, 4);
     const failureRender = rows => renderDetailRows('svc-d-failures', rows, 'svc.no_failures', f => `<tr><td class="text-2">${esc(f.provider)}</td><td class="mono">${esc(f.domain)}</td><td class="time">${fmtTime(f.reported_at, 'date')}</td></tr>`, 3);
     const blockRender = rows => renderDetailRows('svc-d-blocks', rows, 'block.empty', b => `<tr><td class="mono">${esc(b.domain)}</td><td class="text-2">${esc(b.provider || '-')}</td><td class="time">${fmtTime(b.blocked_at, 'date')}</td><td class="fs-base">${esc(b.reason || '-')}</td></tr>`, 4);
-    const current = () => version === _detailVersion;
     await Promise.all([
-      paginateRemote('svc-d-inboxes', first(inboxes, counts.inboxes, 'inboxPage', 'inboxes'), inboxRender, 'svc-d-inboxes-pager', current),
-      paginateRemote('svc-d-failures', first(failures, counts.failures, 'failurePage', 'failures'), failureRender, 'svc-d-failures-pager', current),
-      paginateRemote('svc-d-blocks', first(blocks, counts.blocks, 'blockPage', 'blocks'), blockRender, 'svc-d-blocks-pager', current),
+      section('inboxes', 'inboxPage', 'svc.recent_inboxes', inboxRender),
+      section('failures', 'failurePage', 'svc.failures_title', failureRender),
+      section('blocks', 'blockPage', 'svc.blocks_title', blockRender),
     ]);
   } catch (e) {
-    if (version === _detailVersion) { toast(e.message, 'error'); area.hidden = true; area.innerHTML = ''; document.getElementById('svc-list-panel').hidden = false; }
+    if (version === _detailVersion) { toast(e.message, 'error'); closeServiceDetail(); }
   }
 }
 export { closeServiceDetail, filterServices, loadServiceDetail, loadServices };

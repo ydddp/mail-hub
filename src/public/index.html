@@ -170,9 +170,9 @@ try {
     <div id="v-inboxes" class="view">
       <div class="page-header list-only">
         <div class="page-title-area"><h1 class="page-title" data-i18n="inbox.title">收件箱</h1></div>
-        <div class="header-actions">
+        <div class="header-actions" id="inbox-live-tools">
           <div class="filter-row">
-            <input class="search-box" id="inbox-search" placeholder="搜索邮箱、服务…" data-i18n-ph="inbox.search" data-on-input="loadInboxes">
+            <input class="search-box" id="inbox-search" maxlength="200" placeholder="搜索邮箱、服务…" data-i18n-ph="inbox.search" data-on-input="queueInboxSearch">
             <select id="filter-status" data-on-change="loadInboxes"><option value="" data-i18n="common.all_status">全部状态</option><option value="active" selected data-i18n="common.active">活跃</option><option value="closed" data-i18n="common.closed">已关闭</option></select>
             <select id="filter-provider" data-on-change="loadInboxes"><option value="" data-i18n="common.all_providers">全部渠道</option></select>
           </div>
@@ -212,7 +212,7 @@ try {
             <button class="btn btn-sm" data-on-click="batchReportInbox" data-args='["fail"]' data-i18n="inbox.batch_fail">批量失败</button>
             <button class="btn btn-sm" data-on-click="batchReportInbox" data-args='["discard"]' data-i18n="inbox.batch_discard">批量弃用</button>
             <button class="btn btn-sm btn-danger" data-on-click="batchCloseInbox" data-i18n="inbox.batch_close">Batch close</button>
-            <button class="btn btn-sm" data-on-click="loadInboxHistory" data-i18n="inbox.history_open">查看历史</button>
+            <button class="btn btn-sm" id="inbox-history-btn" hidden data-on-click="loadInboxHistory" data-i18n="inbox.history_open">查看历史</button>
           </div>
         </div>
         <div class="table-wrap"><table>
@@ -227,7 +227,7 @@ try {
           <div><span class="panel-title" data-i18n="inbox.history">历史记录</span><div class="form-hint" data-i18n="inbox.history_hint">仅保留安全元数据，不含凭据或邮件正文</div></div>
           <div class="panel-actions"><button class="btn btn-sm" data-on-click="closeInboxHistory" data-i18n="inbox.history_back">返回当前邮箱</button></div>
         </div>
-        <div class="filter-row inbox-history-tools"><input class="search-box" id="inbox-history-search" placeholder="搜索邮箱、服务…" data-i18n-ph="inbox.search" data-on-input="loadInboxHistory"></div>
+        <div class="filter-row inbox-history-tools"><input class="search-box" id="inbox-history-search" maxlength="200" placeholder="搜索邮箱、服务…" data-i18n-ph="inbox.search" data-on-input="queueInboxHistory"></div>
         <div class="table-wrap"><table><thead><tr><th data-i18n="common.address">地址</th><th data-i18n="common.provider">渠道</th><th data-i18n="common.target">目标</th><th data-i18n="common.created">创建时间</th><th data-i18n="inbox.history_archived">归档时间</th></tr></thead><tbody id="inbox-history-list"></tbody></table></div>
         <div id="inbox-history-pager"></div>
       </div>
@@ -300,7 +300,8 @@ try {
 
     <!-- ══════ Services ══════ -->
     <div id="v-services" class="view">
-      <div class="page-header">
+      <button id="svc-back" class="crumb detail-only" data-on-click="closeServiceDetail"><span class="crumb-arrow">←</span><span data-i18n="svc.title">目标服务</span></button>
+      <div class="page-header list-only">
         <div class="page-title-area"><h1 class="page-title" data-i18n="svc.title">目标服务</h1></div>
         <div class="page-stats" aria-live="polite">
           <span><span data-i18n="svc.total">追踪服务</span> <b id="svc-total">—</b></span>
@@ -309,9 +310,9 @@ try {
           <span><span data-i18n="svc.discards">累计弃用</span> <b id="svc-discards">—</b></span>
           <span><span data-i18n="svc.blocks">总封禁</span> <b id="svc-blocks">—</b></span>
         </div>
-        <div class="header-actions">
+        <div class="header-actions filter-row">
           <input class="search-box" placeholder="搜索服务…" data-i18n-ph="svc.search" id="svc-search" data-on-input="filterServices">
-          <select id="svc-sort" data-on-change="filterServices"><option value="lastUsed-desc" data-i18n="svc.sort_recent">最近使用</option><option value="name-asc" data-i18n="svc.sort_name">名称 A–Z</option><option value="totalInboxes-desc" data-i18n="svc.sort_inboxes">累计邮箱</option><option value="failCount-desc" data-i18n="svc.sort_failures">失败数</option></select>
+          <select id="svc-sort" data-i18n-title="svc.sort" data-on-change="filterServices"><option value="lastUsed-desc" data-i18n="svc.sort_recent">最近使用</option><option value="name-asc" data-i18n="svc.sort_name">名称 A–Z</option><option value="totalInboxes-desc" data-i18n="svc.sort_inboxes">累计邮箱</option><option value="failCount-desc" data-i18n="svc.sort_failures">失败数</option></select>
         </div>
       </div>
 
@@ -324,7 +325,7 @@ try {
         <div id="svc-pager"></div>
       </div>
 
-      <div id="svc-detail-area"></div>
+      <div id="svc-detail-area" hidden></div>
     </div>
 
     <!-- ══════ Providers ══════ -->
@@ -749,19 +750,19 @@ try {
               </div>
             </div>
             <div class="settings-fields">
-              <div class="form-group"><label data-i18n="settings.interval">间隔 (小时)</label><input id="set-backup-interval" type="number" min="1" data-on-change="saveSettings" data-on-input="saveSettings"></div>
-              <div class="form-group"><label data-i18n="settings.max_count">保留数量</label><input id="set-backup-max" type="number" min="1" data-on-change="saveSettings" data-on-input="saveSettings"></div>
+              <div class="form-group"><label data-i18n="settings.interval">间隔 (小时)</label><input id="set-backup-interval" type="number" min="1" max="720" data-on-change="saveSettings"></div>
+              <div class="form-group"><label data-i18n="settings.max_count">保留数量</label><input id="set-backup-max" type="number" min="1" max="10000" data-on-change="saveSettings"></div>
             </div>
           </div>
 
           <div class="panel">
             <div class="panel-header"><span class="panel-title"><span data-i18n="settings.retention_title">数据保留</span></span></div>
             <div class="settings-fields">
-              <div class="form-group"><label data-i18n="settings.activity_days">活动日志保留天数</label><input id="set-retention-activity" type="number" min="1" data-on-change="saveSettings" data-on-input="saveSettings"></div>
-              <div class="form-group"><label data-i18n="settings.fail_days">失败日志保留天数</label><input id="set-retention-fail" type="number" min="1" data-on-change="saveSettings" data-on-input="saveSettings"></div>
-              <div class="form-group"><label data-i18n="settings.inbox_days">已关闭邮箱保留天数</label><input id="set-retention-inbox" type="number" min="1" data-on-change="saveSettings" data-on-input="saveSettings"></div>
+              <div class="form-group"><label data-i18n="settings.activity_days">活动日志保留天数</label><input id="set-retention-activity" type="number" min="1" max="10000" data-on-change="saveSettings"></div>
+              <div class="form-group"><label data-i18n="settings.fail_days">失败日志保留天数</label><input id="set-retention-fail" type="number" min="1" max="10000" data-on-change="saveSettings"></div>
+              <div class="form-group"><label data-i18n="settings.inbox_days">已关闭邮箱保留天数</label><input id="set-retention-inbox" type="number" min="1" max="10000" data-on-change="saveSettings"></div>
               <div class="form-group"><label data-i18n="settings.history_days">邮箱历史留存</label><select id="set-retention-history" data-on-change="saveSettings"><option value="0" data-i18n="settings.history_off">关闭（不归档）</option><option value="90" data-i18n="settings.history_90">保留 90 天</option><option value="365" data-i18n="settings.history_365">保留 365 天</option><option value="-1" data-i18n="settings.history_forever">永久保留</option></select><div class="form-hint" data-i18n="settings.history_hint">只保存地址、渠道、目标和时间，不保存凭据或邮件正文。关闭后已归档记录会在下次清理时删除。</div></div>
-              <div class="form-group"><label data-i18n="settings.inbound_days">Worker 正文留存天数</label><input id="set-retention-inbound" type="number" min="1" data-on-change="saveSettings" data-on-input="saveSettings"><div class="form-hint" data-i18n="settings.inbound_hint">仅影响 Worker 收到的邮件正文，与邮箱历史元数据独立。</div></div>
+              <div class="form-group"><label data-i18n="settings.inbound_days">Worker 正文留存天数</label><input id="set-retention-inbound" type="number" min="1" max="10000" data-on-change="saveSettings"><div class="form-hint" data-i18n="settings.inbound_hint">仅影响 Worker 收到的邮件正文，与邮箱历史元数据独立。</div></div>
             </div>
           </div>
 
@@ -794,7 +795,7 @@ try {
             <div class="settings-fields">
               <div class="form-group span-all">
                 <label for="set-batch-concurrency" data-i18n="settings.batch_concurrency">批量并发数</label>
-                <input id="set-batch-concurrency" type="number" min="1" max="50" data-on-change="saveSettings" data-on-input="saveSettings">
+                <input id="set-batch-concurrency" type="number" min="1" max="50" data-on-change="saveSettings">
                 <span class="field-hint" data-i18n="settings.batch_hint">Outlook/YYDS 批量检测、续期时的最大并发请求数。默认 5。</span>
               </div>
             </div>

@@ -5,7 +5,7 @@
 }
 tr.row-selected td{background:color-mix(in oklab,var(--emerald) 13%,transparent) !important;color:var(--text) !important}
 tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--emerald)}
-.pager{display:flex;align-items:center;justify-content:center;gap:6px;padding:10px 16px;font-size:var(--text-md);border-top:1px solid var(--border)}
+.pager{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px;padding:10px 16px;font-size:var(--text-md);border-top:1px solid var(--border)}
 .pager button{background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius-sm);height:var(--ctl-h-sm);padding:0 var(--ctl-px-sm);cursor:pointer;color:var(--text2);font-size:var(--ctl-fs-sm);transition:var(--transition)}
 .pager button:hover:not(:disabled){background:var(--bg3);color:var(--text)}
 .pager button:disabled{opacity:var(--disabled-opacity);cursor:default}
@@ -32,6 +32,8 @@ tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--emerald)}
   .mobile-more-wrap{display:block}
   .main{padding:16px;padding-bottom:76px;overflow-x:hidden}
   .filter-row > .search-box{flex:1 1 100%}
+  .pager button{white-space:nowrap}
+  .pager .pager-info{flex-basis:100%;justify-content:center;order:-1}
   .page-stats{margin-left:0}
   /* The tab row stays one line and scrolls inside itself; the fold toggle keeps its place. */
   .panel-header:has(> .card-tabs){flex-wrap:nowrap}

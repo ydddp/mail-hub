@@ -9,13 +9,20 @@ import { codeSession } from '../core/code-session.js';
 import { hideDialog, showDialog } from '../core/dialog.js';
 import { t } from '../core/i18n.js';
 import { motionDelay, prefersReducedMotion } from '../core/motion.js';
-import { compareMailReceived, emptyStateRow, esc, escAttr, fmtTime, iconBtn, inboxStatusBadge, mailTime, mailTooltipPosition, renderLoading, targetEl, toast } from '../core/util.js';
+import { compareMailReceived, renderLoadError, emptyStateRow, esc, escAttr, fmtTime, iconBtn, inboxStatusBadge, mailTime, mailTooltipPosition, renderLoading, targetEl, toast } from '../core/util.js';
 import { loadDashboard } from './dashboard.js';
 import { _isAdmin } from '../shell/session.js';
 // ─── Inboxes ───
 let _allInboxes = [];
 let _inboxLoadVersion = 0;
 let _historyLoadVersion = 0;
+let _searchTimer;
+
+function showHistory(open) {
+  clearTimeout(_searchTimer);
+  document.getElementById('inbox-history-panel').hidden = !open;
+  for (const id of ['inbox-list-panel', 'inbox-live-tools', 'i-config']) document.getElementById(id).hidden = open;
+}
 
 function renderInboxTable(rows) {
   document.getElementById('inbox-list').innerHTML = rows.length ? rows.map(i => `
@@ -41,6 +48,10 @@ function renderInboxTable(rows) {
 }
 
 async function loadInboxes() {
+  _historyLoadVersion++;
+  showHistory(false);
+  const historyButton = document.getElementById('inbox-history-btn');
+  if (historyButton) historyButton.hidden = !_isAdmin;
   const version = ++_inboxLoadVersion;
   const status = document.getElementById('filter-status').value;
   const provider = document.getElementById('filter-provider').value;
@@ -59,18 +70,25 @@ async function loadInboxes() {
     }, rows => {
       if (version !== _inboxLoadVersion) return;
       _allInboxes = rows;
+      document.getElementById('inbox-check-all').checked = false;
       renderInboxTable(rows);
     }, 'inbox-pager', () => version === _inboxLoadVersion);
   } catch (e) {
-    if (version === _inboxLoadVersion) toast(e.message, 'error');
+    if (version === _inboxLoadVersion) renderLoadError('inbox-list', 7, e, on('click', 'loadInboxes'));
   }
 }
 
+function queueInboxSearch() {
+  ++_inboxLoadVersion;
+  clearTimeout(_searchTimer);
+  _searchTimer = setTimeout(loadInboxes, 250);
+}
+
 async function loadInboxHistory() {
-  if (!_isAdmin) { toast('Admin access required', 'error'); return; }
+  if (!_isAdmin) { toast(t('common.admin_required'), 'error'); return; }
   const version = ++_historyLoadVersion;
-  document.getElementById('inbox-list-panel').hidden = true;
-  document.getElementById('inbox-history-panel').hidden = false;
+  _inboxLoadVersion++;
+  showHistory(true);
   const query = document.getElementById('inbox-history-search')?.value.trim() || '';
   const params = new URLSearchParams();
   if (query) params.set('q', query);
@@ -92,16 +110,17 @@ async function loadInboxHistory() {
       </tr>`).join('') : emptyStateRow(5, t('common.no_data'));
     }, 'inbox-history-pager', () => version === _historyLoadVersion);
   } catch (e) {
-    if (version === _historyLoadVersion) toast(e.message, 'error');
+    if (version === _historyLoadVersion) renderLoadError('inbox-history-list', 5, e, on('click', 'loadInboxHistory'));
   }
 }
 
-function closeInboxHistory() {
-  _historyLoadVersion++;
-  document.getElementById('inbox-history-panel').hidden = true;
-  document.getElementById('inbox-list-panel').hidden = false;
-  loadInboxes();
+function queueInboxHistory() {
+  ++_historyLoadVersion;
+  clearTimeout(_searchTimer);
+  _searchTimer = setTimeout(loadInboxHistory, 250);
 }
+
+function closeInboxHistory() { return loadInboxes(); }
 
 async function createInbox(prefix) {
   const body = {};
@@ -560,6 +579,9 @@ let _codeResultInbox = null;
 function invalidateCodeView() { _codeRequest++; _codeResultInbox = null; _mailboxCtx = null; }
 function clearCodeSession() {
   codeSession.clear();
+  _inboxLoadVersion++;
+  _historyLoadVersion++;
+  if (_searchTimer) clearTimeout(_searchTimer);
   invalidateCodeView();
   _allInboxes = [];
   const area = document.getElementById('inbox-detail-area');
@@ -725,4 +747,4 @@ async function batchReportInbox(outcome) {
   toast(msg, fail ? 'warn' : 'success');
   loadInboxes();
 }
-export { batchCloseInbox, batchReportInbox, clearCodeSession, closeInbox, closeInboxHistory, collapseOwnMessage, createInbox, deferredLoading, doClose, enterInboxDetail, exitInboxDetail, fadeOutDetail, fitMsgFrame, getCode, invalidateCodeView, loadEarlierMailbox, loadInboxHistory, loadInboxes, msgRow, msgTableHead, readMailboxMessage, readMessage, renderDetailError, renderMessage, reportInbox, resetCodeSession, toggleAllInbox, viewInbox, viewMailbox };
+export { batchCloseInbox, batchReportInbox, clearCodeSession, closeInbox, closeInboxHistory, collapseOwnMessage, createInbox, deferredLoading, doClose, enterInboxDetail, exitInboxDetail, fadeOutDetail, fitMsgFrame, getCode, invalidateCodeView, loadEarlierMailbox, loadInboxHistory, loadInboxes, msgRow, msgTableHead, queueInboxHistory, queueInboxSearch, readMailboxMessage, readMessage, renderDetailError, renderMessage, reportInbox, resetCodeSession, toggleAllInbox, viewInbox, viewMailbox };

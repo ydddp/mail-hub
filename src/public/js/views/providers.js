@@ -190,19 +190,23 @@ async function runDispatchPreview() {
 
 // Per-service rule editor, rendered inside the service detail panel.
 let _svcRule = null;
+let _svcLoad = 0;
 
 async function loadServiceDispatch(name) {
   const el = document.getElementById('svc-dispatch');
   if (!el) return;
+  const version = ++_svcLoad;
+  const current = () => version === _svcLoad && el === document.getElementById('svc-dispatch');
   try {
     if (!_providerMeta.size) {
       const data = await api('/providers');
       _providerMeta = new Map((data.providers || []).filter(p => p.name).map(p => [p.name, p]));
     }
     const [rules, preview] = await Promise.all([api('/dispatch/rules'), api(`/dispatch/preview?for=${encodeURIComponent(name)}`)]);
+    if (!current()) return;
     const own = (rules.rules || []).find(r => r.service === name);
     _svcRule = {
-      service: name,
+      el, service: name,
       custom: !!own,
       order: own ? [...own.order] : [],
       others: own ? own.others : 'append',
@@ -211,7 +215,7 @@ async function loadServiceDispatch(name) {
       source: preview.rule.source,
     };
     renderServiceDispatch();
-  } catch (e) { el.innerHTML = `<div class="dispatch-note tone-bad">${esc(e.message)}</div>`; }
+  } catch (e) { if (current()) el.innerHTML = `<div class="dispatch-note tone-bad">${esc(e.message)}</div>`; }
 }
 
 // The dispatch editors' row controls: move, remove, add, and what happens to the unlisted.
@@ -224,7 +228,7 @@ function setSvcRuleOthers(mode) { _svcRule.others = mode; }
 function renderServiceDispatch() {
   const r = _svcRule;
   const el = document.getElementById('svc-dispatch');
-  if (!r || !el) return;
+  if (!r || !el || r.el !== el) return;
   const listed = new Set(r.order);
   const addable = [..._providerMeta.keys()].filter(n => !listed.has(n));
   const editor = r.custom ? `
@@ -258,7 +262,7 @@ function renderServiceDispatch() {
 
 async function setServiceDispatchMode(custom) {
   const r = _svcRule;
-  if (!r) return;
+  if (!r?.el.isConnected) return;
   if (!custom) {
     if (r.source === 'service') {
       try {
@@ -266,7 +270,8 @@ async function setServiceDispatchMode(custom) {
         toast(t('dispatch.svc_reset', { name: r.service }));
       } catch (e) { toast(e.message, 'error'); return; }
     }
-    return loadServiceDispatch(r.service);
+    if (r === _svcRule && r.el.isConnected) return loadServiceDispatch(r.service);
+    return;
   }
   r.custom = true;
   if (!r.order.length) r.order = r.effective.filter(n => _providerMeta.has(n));
@@ -275,11 +280,11 @@ async function setServiceDispatchMode(custom) {
 
 async function saveServiceDispatch() {
   const r = _svcRule;
-  if (!r) return;
+  if (!r?.el.isConnected) return;
   try {
     await api(`/dispatch/rules/${encodeURIComponent(r.service)}`, { method: 'PUT', body: JSON.stringify({ order: r.order, others: r.others }) });
     toast(t('dispatch.svc_saved', { name: r.service }));
-    loadServiceDispatch(r.service);
+    if (r === _svcRule && r.el.isConnected) await loadServiceDispatch(r.service);
   } catch (e) { toast(e.message, 'error'); }
 }
 

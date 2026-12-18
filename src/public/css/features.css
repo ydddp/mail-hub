@@ -247,7 +247,12 @@
 .quota-input{width:80px;text-align:right}
 .quota-used{white-space:nowrap;font-size:var(--text-sm);color:var(--text3)}
 
+.inbox-history-tools{padding:12px 16px}
+#inbox-history-panel .form-hint{white-space:normal}
+
 /* ─── Services detail ─── */
+#svc-detail-area .panel-title,#svc-detail-area .target{min-width:0;white-space:normal;overflow-wrap:anywhere;max-width:100%}
+#svc-detail-area .target-icon{flex:none}
 .svc-loading{padding:20px;font-size:var(--text-base);color:var(--text3)}
 .svc-stats{padding:12px 20px 0;font-size:var(--text-base);color:var(--text2)}
 #svc-detail-area > .panel{margin-top:12px}

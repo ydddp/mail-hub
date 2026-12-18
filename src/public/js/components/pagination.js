@@ -1,10 +1,14 @@
-// js/components/pagination.js — client-side pagination.
+// js/components/pagination.js — local and server-paged tables.
 import { NUMBER, on } from '../core/actions.js';
 import { t } from '../core/i18n.js';
+import { toast } from '../core/util.js';
 // ─── Pagination ───
 const _pageState = {};
 const _pageCache = {};
-function getPageSize() { return parseInt(localStorage.getItem('mailhub_pagesize') || '20') || 20; }
+function getPageSize() {
+  const size = Number(localStorage.getItem('mailhub_pagesize'));
+  return [10, 20, 50, 100].includes(size) ? size : 20;
+}
 function setPageSize(n) { localStorage.setItem('mailhub_pagesize', String(n)); }
 
 function paginateTable(key, allRows, renderFn, containerId) {
@@ -20,21 +24,32 @@ function paginateTable(key, allRows, renderFn, containerId) {
 }
 
 async function paginateRemote(key, fetchPage, renderFn, containerId, isCurrent = () => true) {
+  if (!isCurrent()) return;
   const size = getPageSize();
-  if (!_pageState[key]) _pageState[key] = { page: 1 };
-  const st = _pageState[key];
-  const page = Math.max(1, st.page || 1);
-  st.loading = true;
-  const request = (st.request || 0) + 1;
-  st.request = request;
-  const data = await fetchPage(page, size);
-  if (!isCurrent() || st.request !== request) return;
-  st.loading = false;
-  st.page = Math.max(1, Number(data.page) || page);
-  st.total = Math.max(0, Number(data.total) || 0);
-  renderFn(data.inboxes || data.rows || [], data);
+  const st = _pageState[key] ||= { page: 1 };
+  const request = st.request = (st.request || 0) + 1;
+  const current = () => _pageState[key] === st && st.request === request && isCurrent();
   _pageCache[key] = { remote: true, fetchPage, renderFn, containerId, isCurrent };
-  _renderPager(key, containerId, st.total);
+  let page = st.page;
+  try {
+    let data = await fetchPage(page, size);
+    if (!current()) return;
+    const last = Math.max(1, Math.ceil(data.total / size));
+    if (page > last) {
+      page = last;
+      data = await fetchPage(page, size);
+      if (!current()) return;
+    }
+    st.page = st.displayed = data.page || page;
+    st.total = data.total;
+    renderFn(data.inboxes || data.rows || [], data);
+    _renderPager(key, containerId, st.total);
+  } catch (error) {
+    if (!current()) return;
+    st.page = st.displayed || 1;
+    if (st.total !== undefined) _renderPager(key, containerId, st.total);
+    throw error;
+  }
 }
 
 function _renderPager(key, containerId, total) {
@@ -42,27 +57,27 @@ function _renderPager(key, containerId, total) {
   if (!el) return;
   const size = getPageSize();
   const totalPages = Math.max(1, Math.ceil(total / size));
-  if (total <= size) { el.innerHTML = ''; return; }
+  if (total <= 10) { el.innerHTML = ''; return; }
   const p = _pageState[key]?.page || 1;
   el.innerHTML = `<div class="pager">
     <button ${p<=1?'disabled':''}${on('click', '_goPage', key, 1)}>${t('pager.first')}</button>
     <button ${p<=1?'disabled':''}${on('click', '_goPage', key, p-1)}>${t('pager.prev')}</button>
-    <span class="pager-info"><input type="number" min="1" max="${totalPages}" value="${p}"${on('change', '_goPage', key, NUMBER)}${on('keydown:Enter', '_goPage', key, NUMBER)}> / ${totalPages} <span class="pager-total">(${total})</span></span>
+    <span class="pager-info"><input aria-label="${t('pager.page')}" type="number" min="1" max="${totalPages}" value="${p}"${on('change', '_goPage', key, NUMBER)}${on('keydown:Enter', '_goPage', key, NUMBER)}> / ${totalPages} <span class="pager-total">(${total})</span></span>
     <button ${p>=totalPages?'disabled':''}${on('click', '_goPage', key, p+1)}>${t('pager.next')}</button>
     <button ${p>=totalPages?'disabled':''}${on('click', '_goPage', key, totalPages)}>${t('pager.last')}</button>
-    <select class="pager-size"${on('change', '_changePageSize', NUMBER)}>${[10,20,50,100].map(n=>`<option value="${n}"${n===size?' selected':''}>${n}${t('pager.per_page')}</option>`).join('')}</select>
+    <select aria-label="${t('pager.items')}" class="pager-size"${on('change', '_changePageSize', NUMBER)}>${[10,20,50,100].map(n=>`<option value="${n}"${n===size?' selected':''}>${n}${t('pager.per_page')}</option>`).join('')}</select>
   </div>`;
 }
 
 function _goPage(key, page) {
   const c = _pageCache[key];
   if (!c) return;
+  page = Number.isSafeInteger(page) ? page : 1;
   if (c.remote) {
     const totalPages = Math.max(1, Math.ceil((_pageState[key]?.total || 0) / getPageSize()));
     if (!_pageState[key]) _pageState[key] = { page: 1 };
     _pageState[key].page = Math.max(1, Math.min(page, totalPages));
-    paginateRemote(key, c.fetchPage, c.renderFn, c.containerId, c.isCurrent).catch(error => console.error(error));
-    return;
+    return paginateRemote(key, c.fetchPage, c.renderFn, c.containerId, c.isCurrent).catch(error => toast(error.message, 'error'));
   }
   const size = getPageSize();
   const totalPages = Math.max(1, Math.ceil(c.data.length / size));
@@ -73,10 +88,11 @@ function _goPage(key, page) {
 
 function _changePageSize(n) {
   setPageSize(n);
-  for (const [key, c] of Object.entries(_pageCache)) {
+  return Promise.all(Object.entries(_pageCache).map(([key, c]) => {
+    if (!document.getElementById(c.containerId) || (c.remote && !c.isCurrent())) return;
     _pageState[key] = { page: 1 };
-    if (c.remote) paginateRemote(key, c.fetchPage, c.renderFn, c.containerId, c.isCurrent).catch(error => console.error(error));
-    else paginateTable(key, c.data, c.renderFn, c.containerId);
-  }
+    if (c.remote) return _goPage(key, 1);
+    paginateTable(key, c.data, c.renderFn, c.containerId);
+  }));
 }
 export { _changePageSize, _goPage, _pageState, getPageSize, paginateRemote, paginateTable };

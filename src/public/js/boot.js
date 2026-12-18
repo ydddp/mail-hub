@@ -23,7 +23,7 @@ import { copyGmailAliases, renderGmailAliases, toggleGmailRule } from './views/g
 import { addIcloudAccount, applyIcloudHostPreset, deleteIcloudAccount, generateIcloud, loadIcloudAccounts, loadIcloudAddresses, readIcloudMessage, refreshIcloudCookies, renderIcloudAccounts, renderIcloudAddresses, retireIcloudAddress, saveIcloudPoolSettings, srpAnswer, srpAnswerFrom, srpIcloudLogin, srpSendSms, suggestIcloudImapHost, testIcloudAccount, viewIcloudMailbox } from './views/icloud.js';
 import { workerStep, copyWorkerField } from './views/worker-setup.js';
 import { importWorkerDomains, restoreImap, setDomainStatus, addImapAccount, deleteImapAccount, deleteImapSelected, loadImapAccounts, testImapAccount, toggleAllImap } from './views/imap.js';
-import { batchCloseInbox, batchReportInbox, closeInbox, closeInboxHistory, createInbox, doClose, exitInboxDetail, fitMsgFrame, getCode, invalidateCodeView, loadEarlierMailbox, loadInboxHistory, loadInboxes, readMailboxMessage, readMessage, reportInbox, resetCodeSession, toggleAllInbox, viewInbox, viewMailbox } from './views/inboxes.js';
+import { batchCloseInbox, batchReportInbox, closeInbox, closeInboxHistory, createInbox, doClose, exitInboxDetail, fitMsgFrame, getCode, invalidateCodeView, loadEarlierMailbox, loadInboxHistory, loadInboxes, queueInboxHistory, queueInboxSearch, readMailboxMessage, readMessage, reportInbox, resetCodeSession, toggleAllInbox, viewInbox, viewMailbox } from './views/inboxes.js';
 import { copyKeySecret, createKey, deleteKey, doDeleteKey, setKeyQuota, toggleKey, toggleKeySecret } from './views/keys.js';
 import { batchCheckOutlook, batchDeleteOutlook, batchRenewOutlook, checkSingleOl, closeOutlookOauthDialog, copyOutlookOauthPassword, copyOutlookOauthUrl, deleteOlAccount, doBatchDeleteOl, doDeleteOl, filterOlAccounts, importOutlook, loadOutlook, loadOutlookAccounts, placeOutlookOauthPanel, refreshOutlookOauthLink, renewSingleOl, saveOlSettings, startOutlookOauth, submitOutlookOauthFinalUrl, submitOutlookOauthModal, toggleAllOl, toggleOutlookNewPassword } from './views/outlook.js';
 import { addSvcRule, moveDispatch, moveSvcRule, removeSvcRule, resetDispatchOrder, runDispatchPreview, saveDispatchOrder, saveServiceDispatch, setAutoDispatch, setServiceDispatchMode, setSvcRuleOthers, showDomains, showProviderDetail, toggleProvider } from './views/providers.js';
@@ -50,7 +50,7 @@ actions({
   editTpl, exitInboxDetail, filterDashTableDebounced: window.filterDashTableDebounced,
   filterOlAccounts, filterServices, fitMsgFrame, generateIcloud, getCode, resetCodeSession, hideDialog,
   hideTplEditor, importOutlook, importYyds, loadBlocksDebounced: window.loadBlocksDebounced,
-  loadEarlierMailbox, loadDocsMarkup, loadIcloudAccounts, loadIcloudAddresses, loadImapAccounts, loadInboxHistory, loadInboxes,
+  loadEarlierMailbox, loadDocsMarkup, loadIcloudAccounts, loadIcloudAddresses, loadImapAccounts, loadInboxHistory, loadInboxes, queueInboxHistory, queueInboxSearch,
   loadOutlook, loadOutlookAccounts, loadServiceDetail, loadYyds, moveDispatch, moveSvcRule,
   openConfigTab, readIcloudMessage, readMailboxMessage, readMessage, refreshCurrentView,
   refreshIcloudCookies, refreshOutlookOauthLink, removeSvcRule, renderGmailAliases, renderIcloudAccounts,
@@ -116,6 +116,7 @@ document.querySelectorAll('.nav-icon[data-view]').forEach(btn => {
       closeMobileMore();
       // Navigating to 收件箱 means "show me the list", never "put me back in the
       // detail I was reading". Scroll to the top rather than the stale position.
+      if (from?.dataset.view === 'services') closeServiceDetail();
       if (btn.dataset.view === 'inboxes') exitInboxDetail(false, false);
       loadView(btn.dataset.view);
     }).then(() => setNavRail(btn.dataset.view === 'docs'));
