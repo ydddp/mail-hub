@@ -595,6 +595,10 @@ export function initDb(): Database.Database {
   seedServiceStats(db);
 
   if (config.apiSecret) {
+    // Older admin creates wrote the bearer itself. Never reassign a matching
+    // user hash, and do not guess which other values might be old secrets.
+    db.prepare(`UPDATE inboxes SET owner_key = NULL WHERE owner_key = ?
+      AND NOT EXISTS (SELECT 1 FROM api_keys WHERE key = inboxes.owner_key)`).run(config.apiSecret);
     const unmigrated = allRows<{ key: string }>(db, `SELECT key FROM api_keys WHERE key LIKE 'mk_%'`);
     if (unmigrated.length > 0) {
       const updateKey = db.prepare(`UPDATE api_keys SET key = ?, key_encrypted = ? WHERE key = ?`);

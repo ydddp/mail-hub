@@ -17,6 +17,25 @@ function addOwnedInbox(id: string, ownerKey: string): void {
 }
 
 describe('inbox ownership isolation', () => {
+  it('never persists the admin bearer as an owner and clears legacy copies without changing user ownership', async () => {
+    addKey('owner-a');
+    addOwnedInbox('user-owned', 'owner-a');
+    getDb().prepare(`INSERT INTO imap_accounts (id,host,port,user,password,domain) VALUES ('admin-test','imap.test',993,'u','p','admin.test')`).run();
+    const response = await app.request('/api/inbox', {
+      method: 'POST', headers: jsonHeaders(), body: JSON.stringify({ for: 'claim.test', provider: 'imap', username: 'admin' }),
+    });
+    expect(response.status).toBe(201);
+    const { id } = await response.json();
+    const owner = (id: string) => getDb().prepare('SELECT owner_key FROM inboxes WHERE id=?').pluck().get(id);
+    expect(owner(id)).toBeNull();
+    getDb().prepare('UPDATE inboxes SET owner_key=? WHERE id=?').run('admin-secret', id);
+    getDb().close();
+    initDb();
+    expect(owner(id)).toBeNull();
+    expect(owner('user-owned')).toBe(hashApiKey('owner-a'));
+    expect((await app.request(`/api/inbox/${id}`, { headers: authHeaders('owner-a') })).status).toBe(404);
+  });
+
   it('filters inbox lists to the current API key', async () => {
     addKey('owner-a');
     addKey('owner-b');

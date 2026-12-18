@@ -681,7 +681,7 @@ export function createApp(): Hono<AdminEnv> {
 
     if (secureCompare(token, config.apiSecret)) {
       c.set('isAdmin', true);
-      c.set('apiKey', token);
+      c.set('apiKey', hashApiKey(token));
       return next();
     }
 

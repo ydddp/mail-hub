@@ -220,7 +220,7 @@ inboxRoutes.post('/inbox', async (c) => {
       alias: body.alias === true,
       duration: body.duration,
       needPolling: body.needPolling,
-      ownerKey: c.get('apiKey'),
+      ownerKey: c.get('isAdmin') ? undefined : c.get('apiKey'),
     });
     logActivity('green', `Created inbox ${result.address} (${result.provider}${body.for ? ', ' + body.for : ''})`);
     return c.json(result, 201);
