@@ -38,6 +38,15 @@ function insertShortAccount(email: string, refreshToken: string): void {
 }
 
 describe('expired inbox cleanup', () => {
+  it('removes orphaned IMAP quarantine markers but keeps the surviving lease isolated', async () => {
+    insertHistoryInbox('expired', endTimestamp(31), null, 'closed', 'imap');
+    insertHistoryInbox('kept', endTimestamp(1), null, 'closed', 'imap');
+    const db = getDb();
+    db.exec(`INSERT INTO imap_ambiguous_leases (inbox_id) VALUES ('expired'), ('kept'), ('already-gone')`);
+    await cleanupExpired();
+    expect(db.prepare('SELECT inbox_id FROM imap_ambiguous_leases').all()).toEqual([{ inbox_id: 'kept' }]);
+  });
+
   it.each(['manual close', 'expiry', 'legacy closed'])('purges YYDS history after %s without decrementing another inbox on the same key', async (path) => {
     const db = getDb();
     const alreadyClosed = path === 'legacy closed';

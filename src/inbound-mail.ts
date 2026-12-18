@@ -1,6 +1,7 @@
 import PostalMime from 'postal-mime';
 import { randomUUID } from 'node:crypto';
-import { canonicalImapAddress, getDb, getRow } from './db.js';
+import { canonicalImapAddress, getDb, getRow, prepareCached } from './db.js';
+import { parseInboxEndTimestamp, parseInboxStartTimestamp, type InboxMessageWindow } from './inbox-lifecycle.js';
 import { MESSAGE_RECIPIENTS, type Message, type MessageDetail } from './providers/base.js';
 import { parseTimestamp } from './time.js';
 import { config } from './config.js';
@@ -120,17 +121,32 @@ export async function ingestInboundMail(raw: Uint8Array, metadata: InboundMailMe
   return { id: existing.id, duplicate: true, recipient };
 }
 
-export function listInboundMessages(address: string): Message[] {
-  // Stored leases can predate validation. Use the same key as the IMAP claim check.
-  const recipient = canonicalImapAddress(address);
-  const rows = getDb().prepare(`
+export function listInboundMessages(address: string, lease: InboxMessageWindow, newestFirst = false): Message[] {
+  const start = parseInboxStartTimestamp(lease.created_at);
+  const end = parseInboxEndTimestamp(lease);
+  if (lease.status === 'closed' && end === undefined) return [];
+
+  // Worker arrivals are SQLite UTC seconds. Round BOTH bounds up to preserve
+  // [start, end) for fractional leases and leave the indexed column bare.
+  const params: (string | number)[] = [canonicalImapAddress(address)];
+  let range = '';
+  if (start) {
+    range += " AND created_at >= datetime(?, 'unixepoch')";
+    params.push(Math.ceil(start / 1000));
+  }
+  if (end !== undefined) {
+    range += " AND created_at < datetime(?, 'unixepoch')";
+    params.push(Math.ceil(end / 1000));
+  }
+  const rows = prepareCached(getDb(), `
     SELECT id, recipient, from_address, subject, excerpt, created_at
     FROM inbound_messages
-    WHERE recipient = ?
+    WHERE recipient = ?${range}
     ORDER BY created_at DESC, rowid DESC
     LIMIT 100
-  `).all(recipient) as StoredInboundMessage[];
-  return rows.reverse().map(toMessage);
+  `).all(...params) as StoredInboundMessage[];
+  // Latest selection uses stable sorting, so keep insertion order descending on ties.
+  return (newestFirst ? rows : rows.reverse()).map(toMessage);
 }
 
 export function getInboundMessage(address: string, id: string): MessageDetail | undefined {

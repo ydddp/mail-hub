@@ -242,6 +242,67 @@ describe('Cloudflare inbound mail', () => {
     expect(await (await read('code?wait=true&timeout=1')).json()).toMatchObject({ messageId: id, receivedAt: '2026-06-05T00:01:00.000Z' });
   });
 
+  it('applies the lease before the 100-message cap, including fractional expiry', async () => {
+    config.inboundMailLocalOnly = true;
+    insertInbox('past', 'live@example.test');
+    const db = getDb();
+    db.exec(`
+      UPDATE inboxes SET status='closed', closed_at='2026-06-05 00:01:00', expires_at='2026-06-05T00:00:02.500Z' WHERE id='past';
+      INSERT INTO inbound_messages(id, recipient, received_at, created_at)
+        VALUES ('inbound:before', 'live@example.test', '', '2026-06-05 00:00:00'),
+               ('inbound:own', 'live@example.test', '', '2026-06-05 00:00:02');
+      WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<101)
+      INSERT INTO inbound_messages(id, recipient, received_at, created_at)
+        SELECT 'inbound:later-' || i, 'live@example.test', '', '2026-06-05 00:00:03' FROM seq;
+    `);
+    const read = (part: string) => app.request(`/api/inbox/past/${part}`, { headers: authHeaders() });
+    expect(await (await read('messages')).json()).toMatchObject({ messages: [{ id: 'inbound:own' }] });
+    expect(await (await read('code')).json()).toMatchObject({ messageId: 'inbound:own' });
+    expect((await read('messages/inbound:later-1')).status).toBe(404);
+    db.exec(`UPDATE inboxes SET closed_at='2026-06-05 00:00:02' WHERE id='past'`);
+    expect(await (await read('messages')).json()).toMatchObject({ messages: [] });
+  });
+
+  it('honors the stored lease for direct Worker provider reads as well as HTTP reads', async () => {
+    config.inboundMailLocalOnly = true;
+    insertInbox('live', 'live@example.test');
+    getDb().exec(`INSERT INTO inbound_messages(id, recipient, received_at, created_at) VALUES
+      ('inbound:other', 'live@example.test', '', '2026-06-04 23:59:59'),
+      ('inbound:mine', 'live@example.test', '', '2026-06-05 00:00:01')`);
+    const provider = new ImapProvider();
+    const inbox = { provider: 'imap', address: 'live@example.test', authData: { inboxId: 'live' }, apiBase: '' };
+    expect(await provider.getMessages(inbox)).toMatchObject([{ id: 'inbound:mine' }]);
+    await expect(provider.getMessage(inbox, 'inbound:other')).rejects.toThrow('Message not found');
+    expect(await provider.getMessage(inbox, 'inbound:mine')).toMatchObject({ id: 'inbound:mine' });
+    const unbound = { ...inbox, authData: {} };
+    await expect(provider.getMessages(unbound)).rejects.toThrow('Message not found');
+    await expect(provider.getMessage(unbound, 'inbound:other')).rejects.toThrow('Message not found');
+  });
+
+  it('uses the last Worker arrival for latest within one second without changing list order', async () => {
+    config.inboundMailLocalOnly = true;
+    insertInbox('tied', 'live@example.test');
+    getDb().exec(`INSERT INTO inbound_messages(id, recipient, received_at, created_at, subject) VALUES
+      ('inbound:z', 'live@example.test', '', '2026-06-05 00:00:01', 'Code: 123456'),
+      ('inbound:a', 'live@example.test', '', '2026-06-05 00:00:01', 'Code: 654321')`);
+    const read = async (part: string) => (await app.request(`/api/inbox/tied/${part}`, { headers: authHeaders() })).json();
+    expect(await read('messages')).toMatchObject({ messages: [{ id: 'inbound:z' }, { id: 'inbound:a' }] });
+    expect(await read('code')).toMatchObject({ messageId: 'inbound:a', codes: [{ value: '654321' }] });
+    expect(await read('code?excludeMessageId=inbound:a')).toMatchObject({ messageId: 'inbound:z' });
+    expect(await read('code?since=2026-06-05T00:00:01Z')).toMatchObject({ messageId: null });
+  });
+
+  it('falls back to IMAP in auto mode when only a previous lease has local mail', async () => {
+    insertInbox('auto', 'live@example.test');
+    getDb().exec(`INSERT INTO inbound_messages(id, recipient, received_at, created_at)
+      VALUES ('inbound:old', 'live@example.test', '', '2026-06-04 23:59:59')`);
+    vi.spyOn(ImapProvider.prototype, 'getMessages').mockResolvedValue([
+      { id: '42', subject: 'current', from: 'sender@example.test', excerpt: '', receivedAt: '2026-06-05T00:02:00Z' },
+    ]);
+    const res = await app.request('/api/inbox/auto/messages', { headers: authHeaders() });
+    expect(await res.json()).toMatchObject({ messages: [{ id: '42' }] });
+  });
+
   it('keeps domain imports admin-only, configured and atomic', async () => {
     getDb().prepare('INSERT INTO api_keys (key,name) VALUES (?,?)').run(hashApiKey('regular'), 'regular');
     expect((await importDomains(['example.org'], true, 'regular')).status).toBe(403);

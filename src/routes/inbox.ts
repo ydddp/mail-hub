@@ -151,18 +151,15 @@ async function readProvider<T>(providerName: string, read: () => Promise<T>): Pr
   return runReadOperation({}, read);
 }
 
-function localInboundMessages(row: InboxDataRow): Message[] | undefined {
-  if (row.provider !== PROVIDER.IMAP) return undefined;
-  const mode = inboxDelivery(row.address);
-  if (mode === 'imap') return undefined;
-  assertImapInboxReadable(rowToInboxData(row));
-  const messages = listInboundMessages(row.address);
-  return mode === 'worker' || messages.length > 0 ? messages : undefined;
-}
-
-async function readMessages(providerName: string, provider: BaseProvider, row: InboxDataRow): Promise<Message[]> {
-  const local = localInboundMessages(row);
-  if (local) return local;
+async function readMessages(providerName: string, provider: BaseProvider, row: InboxDataRow, purpose: 'list' | 'latest'): Promise<Message[]> {
+  if (row.provider === PROVIDER.IMAP) {
+    const mode = inboxDelivery(row.address);
+    if (mode !== 'imap') {
+      assertImapInboxReadable(rowToInboxData(row));
+      const messages = listInboundMessages(row.address, row, purpose === 'latest');
+      if (mode === 'worker' || messages.length > 0) return messages;
+    }
+  }
   return readProvider(providerName, () => provider.getMessages(rowToInboxData(row)));
 }
 
@@ -310,7 +307,7 @@ inboxRoutes.get('/inbox/:id/messages', async (c) => {
   }
 
   try {
-    const messages = await readMessages(providerName, provider, row);
+    const messages = await readMessages(providerName, provider, row, 'list');
     const current = getInboxRow<InboxDataRow>(c, id, INBOX_READ_COLUMNS);
     if (!current) return c.json({ error: 'Inbox not found' }, 404);
     const own = messages.map(utcMessage).filter((m) => isMessageWithinInboxLifetime(m.receivedAt, current));
@@ -558,7 +555,7 @@ inboxRoutes.get('/inbox/:id/code', async (c) => {
     }
     let messages: Message[];
     try {
-      messages = await readMessages(providerName, provider, row);
+      messages = await readMessages(providerName, provider, row, 'latest');
     } catch (e) {
       row = getInboxRow<InboxDataRow>(c, id, INBOX_READ_COLUMNS);
       if (!row) return c.json({ error: 'Inbox not found' }, 404);
@@ -587,7 +584,7 @@ inboxRoutes.get('/inbox/:id/code', async (c) => {
         if (Date.now() >= deadline) break;
         let polled: Message[] | undefined;
         try {
-          polled = await readMessages(providerName, provider, row);
+          polled = await readMessages(providerName, provider, row, 'latest');
           lastPollFailure = undefined;
         } catch (error) {
           lastPollFailure = { error };

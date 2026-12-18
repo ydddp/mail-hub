@@ -904,6 +904,10 @@ export async function cleanupExpired(): Promise<void> {
       db.prepare(`DELETE FROM fail_log WHERE datetime(reported_at) < datetime('now', ?)`).run(`-${retentionFailLogDays} days`);
       db.prepare(`DELETE FROM activity_log WHERE datetime(created_at) < datetime('now', ?)`).run(`-${retentionActivityDays} days`);
       purgedInbound = purgeInboundMessages(retentionInboundDays);
+      // A surviving lease stays quarantined even after its overlapping peer is gone.
+      db.prepare(`DELETE FROM imap_ambiguous_leases WHERE NOT EXISTS (
+        SELECT 1 FROM inboxes WHERE id = imap_ambiguous_leases.inbox_id
+      )`).run();
       // SRP sessions live five minutes; a day of grace keeps failures readable
       // for post-mortem, after which the rows are pure accumulation.
       db.prepare(`DELETE FROM icloud_auth_sessions WHERE datetime(expires_at) < datetime('now', '-1 day')`).run();

@@ -5,7 +5,8 @@ import {
   testConnection,
   type ImapCreds,
 } from './imap-core.js';
-import { allRows, BLOCK_DOMAIN_SQL, canonicalImapAddress, getDb, getRow, IMAP_ADDRESS_KEY_SQL, imapLeasesOverlap } from '../db.js';
+import { allRows, BLOCK_DOMAIN_SQL, canonicalImapAddress, getDb, getRow, IMAP_ADDRESS_KEY_SQL, overlappingImapLeaseIds } from '../db.js';
+import { isMessageWithinInboxLifetime } from '../inbox-lifecycle.js';
 import { ImapAddressConflictError, InvalidImapUsernameError, MessageNotFoundError, NoAssetCreatedError } from '../errors.js';
 import { randomString } from '../utils.js';
 import { randomUsername } from '../username-generator.js';
@@ -105,7 +106,7 @@ function addressTaken(address: string): boolean {
   `, canonicalImapAddress(address));
 }
 
-function assertUnambiguousAddress(inbox: InboxData): void {
+export function assertImapInboxReadable(inbox: InboxData) {
   if (!inbox.address.trim()) throw new MessageNotFoundError();
   const db = getDb();
   const leases = allRows<{
@@ -116,16 +117,8 @@ function assertUnambiguousAddress(inbox: InboxData): void {
     FROM inboxes WHERE provider = 'imap'
       AND ${IMAP_ADDRESS_KEY_SQL} = ?
   `, canonicalImapAddress(inbox.address));
-  const ambiguous = new Set<string>();
-  for (let i = 0; i < leases.length; i++) {
-    const a = leases[i];
-    for (const b of leases.slice(i + 1)) {
-      if (imapLeasesOverlap(a, b)) {
-        ambiguous.add(a.id);
-        ambiguous.add(b.id);
-      }
-    }
-  }
+  const ambiguous = overlappingImapLeaseIds(leases);
+  for (const lease of leases) if (lease.quarantined) ambiguous.delete(lease.id);
   if (ambiguous.size) {
     const quarantine = db.prepare('INSERT OR IGNORE INTO imap_ambiguous_leases (inbox_id) VALUES (?)');
     db.transaction(() => { for (const id of ambiguous) quarantine.run(id); })();
@@ -136,10 +129,7 @@ function assertUnambiguousAddress(inbox: InboxData): void {
   if ((id && own.length === 0) || own.some(lease => lease.quarantined || ambiguous.has(lease.id))) {
     throw new MessageNotFoundError();
   }
-}
-
-export function assertImapInboxReadable(inbox: InboxData): void {
-  assertUnambiguousAddress(inbox);
+  return id ? own[0] : undefined;
 }
 
 export class ImapProvider extends BaseProvider {
@@ -198,9 +188,12 @@ export class ImapProvider extends BaseProvider {
   }
 
   async getMessages(inbox: InboxData): Promise<Message[]> {
-    assertUnambiguousAddress(inbox);
+    const lease = assertImapInboxReadable(inbox);
     const address = canonicalImapAddress(inbox.address);
-    if (inboxDelivery(address) === 'worker') return listInboundMessages(address);
+    if (inboxDelivery(address) === 'worker') {
+      if (!lease) throw new MessageNotFoundError();
+      return listInboundMessages(address, lease);
+    }
     const account = getAccountById(inbox.authData.imapAccountId);
     if (!account) throw new Error(`IMAP account ${inbox.authData.imapAccountId} not found`);
     // Junk too: a catch-all domain forwarded into someone else's mailbox is
@@ -213,11 +206,12 @@ export class ImapProvider extends BaseProvider {
   }
 
   async getMessage(inbox: InboxData, messageId: string): Promise<MessageDetail> {
-    assertUnambiguousAddress(inbox);
+    const lease = assertImapInboxReadable(inbox);
     const address = canonicalImapAddress(inbox.address);
     if (inboxDelivery(address) === 'worker') {
+      if (!lease) throw new MessageNotFoundError();
       const local = getInboundMessage(address, messageId);
-      if (!local) throw new MessageNotFoundError();
+      if (!local || !isMessageWithinInboxLifetime(local.receivedAt, lease)) throw new MessageNotFoundError();
       return local;
     }
     const account = getAccountById(inbox.authData.imapAccountId);

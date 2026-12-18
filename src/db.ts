@@ -42,15 +42,35 @@ export interface ImapLeaseWindow {
 }
 
 /** Missing bounds cannot prove separation; equal endpoints allow adjacent reuse. */
+function imapLeaseBounds(lease: ImapLeaseWindow) {
+  const created = parseTimestamp(lease.created_at);
+  const ends = [parseTimestamp(lease.closed_at), parseTimestamp(lease.expires_at)].filter(Number.isFinite);
+  return { start: Number.isFinite(created) ? created : -Infinity, end: ends.length ? Math.min(...ends) : Infinity };
+}
+
 export function imapLeasesOverlap(a: ImapLeaseWindow, b: ImapLeaseWindow): boolean {
-  const bounds = (lease: ImapLeaseWindow) => {
-    const created = parseTimestamp(lease.created_at);
-    const ends = [parseTimestamp(lease.closed_at), parseTimestamp(lease.expires_at)].filter(Number.isFinite);
-    return [Number.isFinite(created) ? created : -Infinity, ends.length ? Math.min(...ends) : Infinity];
-  };
-  const [aStart, aEnd] = bounds(a);
-  const [bStart, bEnd] = bounds(b);
-  return aStart < aEnd && bStart < bEnd && aStart < bEnd && bStart < aEnd;
+  const first = imapLeaseBounds(a);
+  const second = imapLeaseBounds(b);
+  return Math.max(first.start, second.start) < Math.min(first.end, second.end);
+}
+
+export function overlappingImapLeaseIds(leases: (ImapLeaseWindow & { id: string })[]): Set<string> {
+  const ids = new Set<string>();
+  if (leases.length < 2) return ids;
+  const windows = leases.map(lease => ({ id: lease.id, ...imapLeaseBounds(lease) }))
+    .filter(w => w.start < w.end).sort((a, b) => a.start - b.start);
+  // Only the furthest end can extend the current group. Any other open
+  // window has already been marked when it overlapped that leader.
+  let furthest = windows[0];
+  for (let i = 1; i < windows.length; i++) {
+    const current = windows[i];
+    if (current.start < furthest.end) {
+      ids.add(furthest.id);
+      ids.add(current.id);
+    }
+    if (current.end > furthest.end) furthest = current;
+  }
+  return ids;
 }
 
 function guardImapAddresses(database: Database.Database): void {
@@ -58,6 +78,8 @@ function guardImapAddresses(database: Database.Database): void {
   // writer atomically. A unique index would prevent startup on legacy data.
   database.exec(`
     CREATE TABLE IF NOT EXISTS imap_ambiguous_leases (inbox_id TEXT PRIMARY KEY);
+    CREATE INDEX IF NOT EXISTS idx_inboxes_imap_lease_address
+      ON inboxes(${IMAP_ADDRESS_KEY_SQL}) WHERE provider = 'imap';
     CREATE INDEX IF NOT EXISTS idx_inboxes_imap_active_address
       ON inboxes(${IMAP_ADDRESS_KEY_SQL}) WHERE provider = 'imap' AND status = 'active';
     CREATE TRIGGER IF NOT EXISTS imap_active_address_insert
@@ -91,9 +113,7 @@ function guardImapAddresses(database: Database.Database): void {
       for (const group of groups) {
         const leases = allRows<ImapLeaseWindow & { id: string }>(database,
           `SELECT id, created_at, closed_at, expires_at FROM inboxes WHERE provider = 'imap' AND status = 'active' AND ${IMAP_ADDRESS_KEY_SQL} = ?`, group.address);
-        for (let i = 0; i < leases.length; i++) for (const other of leases.slice(i + 1)) {
-          if (imapLeasesOverlap(leases[i], other)) { quarantine.run(leases[i].id); quarantine.run(other.id); }
-        }
+        for (const id of overlappingImapLeaseIds(leases)) quarantine.run(id);
       }
     })();
     log.warn('ambiguous active IMAP addresses', {

@@ -868,6 +868,12 @@ describe('IMAP canonical active address claims', () => {
     }
   });
 
+  it('looks up all IMAP leases by normalized address, not just by provider', () => {
+    const plan = getDb().prepare(`EXPLAIN QUERY PLAN SELECT id, status, created_at, closed_at, expires_at
+      FROM inboxes WHERE provider = 'imap' AND ${IMAP_ADDRESS_KEY_SQL} = ?`).all('alice@example.test') as { detail: string }[];
+    expect(plan.some(step => step.detail.includes('<expr>=?'))).toBe(true);
+  });
+
   it.each(['active', 'closed', 'restart'])('preserves legacy duplicate lease isolation when %s before upstream access', async stage => {
     account();
     getDb().close();

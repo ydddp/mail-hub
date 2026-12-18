@@ -6,7 +6,7 @@ import {
   parseInboxEndTimestamp,
   parseInboxStartTimestamp,
 } from '../../src/inbox-lifecycle.js';
-import { imapLeasesOverlap } from '../../src/db.js';
+import { imapLeasesOverlap, overlappingImapLeaseIds } from '../../src/db.js';
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
@@ -139,6 +139,17 @@ describe('Property tests: time contract & inbox lifecycle (fb6e598, 151bd0d)', (
       ),
       { numRuns: 100 },
     );
+  });
+
+  it('marks exactly the same leases as pairwise comparison, including nested and unknown bounds', () => {
+    const time = fc.integer({ min: 0, max: 30 }).map(s => new Date(1_700_000_000_000 + s * 1000).toISOString());
+    const end = fc.oneof(time, fc.constant(null), fc.constant('invalid'));
+    const lease = fc.record({ created_at: fc.oneof(time, fc.constant('invalid')), closed_at: end, expires_at: end });
+    fc.assert(fc.property(fc.array(lease, { maxLength: 35 }), rows => {
+      const leases = rows.map((row, i) => ({ ...row, id: String(i) }));
+      const expected = leases.filter(a => leases.some(b => a !== b && imapLeasesOverlap(a, b)));
+      expect(overlappingImapLeaseIds(leases)).toEqual(new Set(expected.map(row => row.id)));
+    }), { numRuns: 500 });
   });
 
   it('imapLeasesOverlap is symmetric and allows adjacent non-overlapping reuse', () => {
