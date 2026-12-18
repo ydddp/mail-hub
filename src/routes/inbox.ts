@@ -242,39 +242,33 @@ inboxRoutes.get('/inboxes', (c) => {
   const provider = c.req.query('provider');
   const forService = c.req.query('for');
 
-  let sql = 'SELECT id, provider, address, target_service, created_at, expires_at, status FROM inboxes WHERE 1=1';
+  const filters: string[] = [];
   const params: QueryParam[] = [];
-
   if (status) {
-    sql += ' AND status = ?';
+    filters.push('status = ?');
     params.push(status);
   }
   if (provider) {
-    sql += ' AND provider = ?';
+    filters.push('provider = ?');
     params.push(provider);
   }
   if (forService) {
-    sql += ' AND target_service = ?';
+    filters.push('target_service = ?');
     params.push(forService);
   }
   if (!c.get('isAdmin')) {
-    sql += ' AND owner_key = ?';
+    filters.push('owner_key = ?');
     params.push(c.get('apiKey'));
   }
 
-  const countRow = getRow<{ total: number }>(
-    db,
-    sql.replace('SELECT id, provider, address, target_service, created_at, expires_at, status', 'SELECT COUNT(*) AS total'),
-    ...params,
-  ) ?? { total: 0 };
-  const total = countRow.total;
+  // A bare COUNT(*) lets SQLite count index pages instead of visiting each row.
+  const where = filters.length ? ` WHERE ${filters.join(' AND ')}` : '';
+  const total = getRow<{ total: number }>(db, `SELECT COUNT(*) AS total FROM inboxes${where}`, ...params)!.total;
 
   const page = parseClampedInt(c.req.query('page'), 1, 1, Number.MAX_SAFE_INTEGER);
   const pageSize = parseClampedInt(c.req.query('pageSize'), 50, 1, 100);
-  sql += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
-  params.push(pageSize, (page - 1) * pageSize);
-
-  const rows = db.prepare(sql).all(...params);
+  const rows = allRows(db, `SELECT id, provider, address, target_service, created_at, expires_at, status
+    FROM inboxes${where} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`, ...params, pageSize, (page - 1) * pageSize);
 
   return c.json({ inboxes: rows.map((row) => utcFields(row, 'created_at', 'expires_at')), page, pageSize, total });
 });

@@ -548,7 +548,9 @@ export function initDb(): Database.Database {
   removeNullProviderConfigRows(db);
 
   db.exec(`
-    CREATE INDEX IF NOT EXISTS idx_inboxes_status ON inboxes(status);
+    -- Reverse traversal also orders the implicit rowid DESC on same-second ties.
+    CREATE INDEX IF NOT EXISTS idx_inboxes_created ON inboxes(created_at);
+    CREATE INDEX IF NOT EXISTS idx_inboxes_status_created ON inboxes(status, created_at);
     CREATE INDEX IF NOT EXISTS idx_inboxes_provider_address ON inboxes(provider, address);
     CREATE INDEX IF NOT EXISTS idx_inboxes_owner ON inboxes(owner_key);
     CREATE INDEX IF NOT EXISTS idx_inboxes_service ON inboxes(target_service);
