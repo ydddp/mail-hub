@@ -131,6 +131,9 @@ export const DEFAULT_SETTINGS = {
   retention_activity_days: '30',
   retention_faillog_days: '7',
   retention_inbox_days: '7',
+  // 0 disables metadata history; 90/365 retain it for the selected period;
+  // -1 means permanent. No message content or credentials are ever archived.
+  retention_history_days: '0',
   retention_inbound_days: '2',
   proxy_url: '',
   batch_concurrency: '5',
@@ -213,6 +216,26 @@ CREATE TABLE IF NOT EXISTS inboxes (
   closed_at TEXT,
   status TEXT NOT NULL DEFAULT 'active'
 );
+
+-- Safe metadata retained after an inbox row is purged. This table deliberately
+-- has no auth_data, api_base, message content, or owner key: it is an audit
+-- index, not a way to resurrect or read a deleted mailbox.
+CREATE TABLE IF NOT EXISTS inbox_history (
+  inbox_id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  address TEXT NOT NULL,
+  target_service TEXT,
+  created_at TEXT,
+  closed_at TEXT,
+  expires_at TEXT,
+  archived_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS inbox_history_archived_at
+  ON inbox_history(archived_at DESC, inbox_id DESC);
+CREATE INDEX IF NOT EXISTS inbox_history_address
+  ON inbox_history(address COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS inbox_history_service
+  ON inbox_history(target_service COLLATE NOCASE);
 
 -- Mail received through Cloudflare Email Routing. The envelope recipient is
 -- the ownership boundary; the raw MIME is parsed at ingestion and not kept.

@@ -241,6 +241,7 @@ inboxRoutes.get('/inboxes', (c) => {
   const status = c.req.query('status');
   const provider = c.req.query('provider');
   const forService = c.req.query('for');
+  const query = c.req.query('q')?.trim().slice(0, 200);
 
   const filters: string[] = [];
   const params: QueryParam[] = [];
@@ -255,6 +256,12 @@ inboxRoutes.get('/inboxes', (c) => {
   if (forService) {
     filters.push('target_service = ?');
     params.push(forService);
+  }
+  if (query) {
+    const escaped = query.replace(/[\\%_]/g, '\\$&');
+    filters.push(`(id LIKE ? ESCAPE '\\' OR address LIKE ? ESCAPE '\\' OR provider LIKE ? ESCAPE '\\' OR target_service LIKE ? ESCAPE '\\')`);
+    const pattern = `%${escaped}%`;
+    params.push(pattern, pattern, pattern, pattern);
   }
   if (!c.get('isAdmin')) {
     filters.push('owner_key = ?');
@@ -271,6 +278,31 @@ inboxRoutes.get('/inboxes', (c) => {
     FROM inboxes${where} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`, ...params, pageSize, (page - 1) * pageSize);
 
   return c.json({ inboxes: rows.map((row) => utcFields(row, 'created_at', 'expires_at')), page, pageSize, total });
+});
+
+inboxRoutes.get('/inbox-history', (c) => {
+  if (!c.get('isAdmin')) return c.json({ error: 'Admin access required' }, 403);
+  const db = getDb();
+  const query = c.req.query('q')?.trim().slice(0, 200);
+  const provider = c.req.query('provider');
+  const forService = c.req.query('for');
+  const filters: string[] = [];
+  const params: QueryParam[] = [];
+  if (provider) { filters.push('provider = ?'); params.push(provider); }
+  if (forService) { filters.push('target_service = ?'); params.push(forService); }
+  if (query) {
+    const escaped = query.replace(/[\\%_]/g, '\\$&');
+    filters.push(`(inbox_id LIKE ? ESCAPE '\\' OR address LIKE ? ESCAPE '\\' OR provider LIKE ? ESCAPE '\\' OR target_service LIKE ? ESCAPE '\\')`);
+    const pattern = `%${escaped}%`;
+    params.push(pattern, pattern, pattern, pattern);
+  }
+  const where = filters.length ? ` WHERE ${filters.join(' AND ')}` : '';
+  const total = getRow<{ total: number }>(db, `SELECT COUNT(*) AS total FROM inbox_history${where}`, ...params)!.total;
+  const page = parseClampedInt(c.req.query('page'), 1, 1, Number.MAX_SAFE_INTEGER);
+  const pageSize = parseClampedInt(c.req.query('pageSize'), 50, 1, 100);
+  const rows = allRows(db, `SELECT inbox_id, provider, address, target_service, created_at, closed_at, expires_at, archived_at
+    FROM inbox_history${where} ORDER BY archived_at DESC, inbox_id DESC LIMIT ? OFFSET ?`, ...params, pageSize, (page - 1) * pageSize);
+  return c.json({ inboxes: rows.map((row) => utcFields(row, 'created_at', 'closed_at', 'expires_at', 'archived_at')), page, pageSize, total });
 });
 
 inboxRoutes.get('/inbox/:id', (c) => {

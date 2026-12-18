@@ -15,8 +15,15 @@ const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS) as (keyof typeof DEFAULT_SETT
 function normalizeSettingValue(key: keyof typeof DEFAULT_SETTINGS, value: unknown): string {
   if (key === 'backup_enabled' || key === 'icloud_pool_enabled') return value === '0' || value === false ? '0' : '1';
   if (key === 'proxy_url') return String(value ?? '').trim();
-  const n = parseInt(String(value), 10);
-  if (!Number.isFinite(n) || n < 1) return DEFAULT_SETTINGS[key];
+  const raw = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
+  if (!/^-?\d+$/.test(raw)) throw new Error(`Invalid value for setting '${key}'`);
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n)) throw new Error(`Invalid value for setting '${key}'`);
+  if (key === 'retention_history_days') {
+    if (![0, 90, 365, -1].includes(n)) throw new Error(`Invalid value for setting '${key}'`);
+    return String(n);
+  }
+  if (n < 1) throw new Error(`Invalid value for setting '${key}'`);
   // A pool target above what an Apple ID can ever hold is not a setting, it is
   // a way to spend the account. 750 is the lifetime cap on one ID.
   const ceiling = key === 'backup_interval_hours' ? 24 * 30
@@ -51,19 +58,23 @@ settingsRoutes.patch('/admin/settings', async (c) => {
   const saved: Record<string, string> = {};
   let backupScheduleChanged = false;
   let icloudScheduleChanged = false;
-  for (const key of SETTING_KEYS) {
-    if (updates[key] === undefined) continue;
-    const value = normalizeSettingValue(key, updates[key]);
-    setSetting(key, value);
-    saved[key] = value;
-    if (key === 'backup_enabled' || key === 'backup_interval_hours') {
+  try {
+    for (const key of SETTING_KEYS) {
+      if (updates[key] === undefined) continue;
+      const value = normalizeSettingValue(key, updates[key]);
+      setSetting(key, value);
+      saved[key] = value;
+      if (key === 'backup_enabled' || key === 'backup_interval_hours') {
       backupScheduleChanged = true;
     }
     // The enabled switch is read per pass and needs no re-arm; the interval is
     // baked into the running timer, so it does. backup has the same split.
-    if (key === 'icloud_pool_interval_minutes') {
-      icloudScheduleChanged = true;
+      if (key === 'icloud_pool_interval_minutes') {
+        icloudScheduleChanged = true;
+      }
     }
+  } catch (error) {
+    return c.json({ error: error instanceof Error ? error.message : 'Invalid setting' }, 400);
   }
   if (backupScheduleChanged) {
     rescheduleBackup('settings updated');
