@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
 import { app, authHeaders, jsonOf } from './helpers/http.js';
@@ -31,6 +31,15 @@ describe('application version reporting', () => {
     expect(actual.value).toBe('123456');
     expect(Object.keys(sample.codes[0]).sort()).toEqual(Object.keys(actual).sort());
     expect(sample.codes[0].value).toBe(actual.value);
+  });
+
+  it('resolves the package from the module even when started from a recovery directory', async () => {
+    vi.resetModules();
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(resolve('tests'));
+    try {
+      const { APP_VERSION } = await import('../src/version.js');
+      expect(APP_VERSION).toBe(packageVersion);
+    } finally { cwd.mockRestore(); }
   });
 
   it('/health reports package.json version', async () => {
