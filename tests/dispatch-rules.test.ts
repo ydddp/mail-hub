@@ -316,6 +316,15 @@ describe('dispatch rules API', () => {
     expect((await putRule('*', { order: ['imap'] }, 'mk_user')).status).toBe(403);
   });
 
+  it.each(['part%2Fname.test', 'site%2Etest', 'odd%'])('keeps literal percent escapes distinct for %s', async service => {
+    const other = service.replace('%2F', '/').replace('%2E', '.').replace('%', 'x');
+    await putRule(other, { order: ['outlook'] });
+    expect(await (await putRule(service, { order: ['imap'] })).json()).toMatchObject({ service });
+    const res = await app.request(`/api/dispatch/rules/${encodeURIComponent(service)}`, { method: 'DELETE', headers: authHeaders() });
+    expect(res.status).toBe(200);
+    expect(getDb().prepare('SELECT service FROM dispatch_rules').all()).toEqual([{ service: other }]);
+  });
+
   it('lists the computed default alongside saved rules, global first', async () => {
     await putRule('zzz.test', { order: ['imap'] });
     await putRule('*', { order: ['outlook', 'imap'] });

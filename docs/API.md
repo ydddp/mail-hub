@@ -2184,14 +2184,21 @@ counts currently active (still retained) inboxes.
     "firstUsed": "2024-12-01T00:00:00Z",
     "lastUsed": "2025-01-01T00:00:00Z"
   },
+  "counts": { "inboxes": 20, "failures": 2, "blocks": 2 },
+  "pages": { "inboxes": 1, "failures": 1, "blocks": 1, "pageSize": 50 },
   "inboxes": [...],
   "failures": [...],
   "blocks": [...]
 }
 ```
 
-`stats` is cumulative and durable; `inboxes` / `failures` list only recent,
-still-retained rows (up to 50 each).
+`stats` is cumulative and durable, or null if no counters exist. `counts` reports the number of still-retained
+rows in each detail section. Pass `inboxPage`, `failurePage`, `blockPage` and
+`pageSize` (default 50, max 100) to page each section independently; the response
+contains the corresponding page in each `pages` field. Detail rows are ordered
+newest first with a stable tie-breaker. Pages start at 1 (default); out-of-range
+pages are empty. All three sections share one page size. Without pagination
+parameters, the original unpaged `blocks` response is preserved.
 
 ---
 

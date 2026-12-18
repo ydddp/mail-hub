@@ -112,8 +112,10 @@ serviceRoutes.get('/services/:name', (c) => {
     WHERE target_service = ? ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`, name, pageSize, (inboxPage - 1) * pageSize);
   const failures = allRows(db, `SELECT provider, domain, reported_at FROM fail_log
     WHERE service = ? ORDER BY reported_at DESC, rowid DESC LIMIT ? OFFSET ?`, name, pageSize, (failurePage - 1) * pageSize);
+  // Older clients request no pagination parameters and expect all blocks.
+  const paginateBlocks = ['pageSize', 'inboxPage', 'failurePage', 'blockPage'].some(key => c.req.query(key) !== undefined);
   const blocks = allRows(db, `SELECT id, domain, provider, blocked_at, reason FROM blocks
-    WHERE service = ? ORDER BY blocked_at DESC, id DESC LIMIT ? OFFSET ?`, name, pageSize, (blockPage - 1) * pageSize);
+    WHERE service = ? ORDER BY blocked_at DESC, id DESC LIMIT ? OFFSET ?`, name, paginateBlocks ? pageSize : -1, (blockPage - 1) * pageSize);
   return c.json({
     name,
     stats: stats ? {

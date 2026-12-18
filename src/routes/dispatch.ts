@@ -40,7 +40,7 @@ dispatchRoutes.get('/dispatch/rules', (c) => {
 dispatchRoutes.put('/dispatch/rules/:service', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   try {
-    const rule = saveRule(decodeURIComponent(c.req.param('service')), body);
+    const rule = saveRule(c.req.param('service'), body);
     return c.json(rule);
   } catch (error) {
     if (error instanceof DispatchRuleError) return c.json({ error: error.message }, 400);
@@ -50,7 +50,7 @@ dispatchRoutes.put('/dispatch/rules/:service', async (c) => {
 
 dispatchRoutes.delete('/dispatch/rules/:service', (c) => {
   try {
-    const service = normalizeService(decodeURIComponent(c.req.param('service')));
+    const service = normalizeService(c.req.param('service'));
     deleteRule(service);
     return c.json({ ok: true });
   } catch (error) {

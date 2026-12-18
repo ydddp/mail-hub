@@ -158,11 +158,30 @@ describe('durable service stats', () => {
     expect(data.inboxes).toHaveLength(50);
   });
 
-  it('uses the service path as received instead of decoding it twice', async () => {
-    insertInbox('slash-service', 'part/name.test');
-    const response = await app.request(`/api/services/${encodeURIComponent('part/name.test')}`, { headers: jsonHeaders() });
+  it.each(['part/name.test', 'part%2Fname.test', 'odd%'])('decodes %s exactly once', async name => {
+    insertInbox('wanted', name);
+    insertInbox('other', name === 'part/name.test' ? 'part%2Fname.test' : 'part/name.test');
+    const response = await app.request(`/api/services/${encodeURIComponent(name)}`, { headers: jsonHeaders() });
     expect(response.status).toBe(200);
-    expect((await response.json()).name).toBe('part/name.test');
+    expect(await response.json()).toMatchObject({ name, inboxes: [{ id: 'wanted' }] });
+  });
+
+  it('pages each section independently on time ties, preserving the unpaged blocks contract', async () => {
+    const db = getDb();
+    db.transaction(() => {
+      for (let i = 1; i <= 53; i++) {
+        insertInbox(`item-${i}`, 'tie.test');
+        db.prepare(`INSERT INTO blocks (service,domain) VALUES ('tie.test',?)`).run(`${i}.test`);
+        db.prepare(`INSERT INTO fail_log (service,provider,domain) VALUES ('tie.test','fake',?)`).run(`${i}.test`);
+      }
+    })();
+    const get = async (query: string) => (await app.request(`/api/services/tie.test${query}`, { headers: jsonHeaders() })).json();
+    expect((await get('')).blocks).toHaveLength(53);
+    expect(await get('?pageSize=2&inboxPage=27&failurePage=2&blockPage=3')).toMatchObject({
+      counts: { inboxes: 53, failures: 53, blocks: 53 }, inboxes: [{ id: 'item-1' }],
+      failures: [{ domain: '51.test' }, { domain: '50.test' }], blocks: [{ domain: '49.test' }, { domain: '48.test' }],
+    });
+    expect(await get('?pageSize=500&blockPage=2')).toMatchObject({ pages: { pageSize: 100 }, blocks: [] });
   });
 
   it('seedServiceStats backfills from retained history and is idempotent', () => {
