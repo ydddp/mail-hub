@@ -7,5 +7,6 @@ compatibility_date = "2026-12-17"
 # this example is intentionally safe for a staged rollout.
 
 [vars]
+# Replace mail.example.com with your public Mail Hub hostname.
 MAIL_HUB_INGEST_URL = "https://mail.example.com/internal/inbound-mail"
 # Set the secret with: wrangler secret put MAIL_HUB_INGEST_SECRET
