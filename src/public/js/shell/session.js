@@ -10,7 +10,10 @@ import { loadDashboard } from '../views/dashboard.js';
 // Whether the token is the admin secret; set by enterApp() and logout, read across the app.
 let _isAdmin = false;
 window.addEventListener('storage', event => {
-  if (event.key === 'token' || event.key === null) { clearCodeSession(); resetWorkerSetup(); }
+  if (event.key === 'token' || event.key === null) {
+    document.documentElement.classList.remove('authed');
+    window.location.reload();
+  }
 });
 async function doLogin(event) {
   if (event?.preventDefault) event.preventDefault();
@@ -34,6 +37,7 @@ async function doLogin(event) {
 }
 
 function doLogout() {
+  const hadSession = localStorage.getItem('token') !== null;
   resetWorkerSetup();
   clearCodeSession();
   stopPoolJobPolling();
@@ -43,6 +47,9 @@ function doLogout() {
   document.documentElement.classList.remove('authed');
   document.getElementById('login-token').value = '';
   document.getElementById('login-error').textContent = '';
+  // Discard the entire old document, including hidden admin panels, cached
+  // pages and pending requests, before accepting another identity.
+  if (hadSession) window.location.reload();
 }
 
 async function enterApp() {

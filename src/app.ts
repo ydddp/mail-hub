@@ -814,9 +814,10 @@ function positiveRetentionSetting(key: string, fallback: string): number {
   return Number.isSafeInteger(value) && value >= 1 ? value : Number(fallback);
 }
 
-function historyRetentionSetting(): number {
-  const value = Number(getSetting('retention_history_days', DEFAULT_SETTINGS.retention_history_days));
-  return value === -1 || value === 0 || value === 90 || value === 365 ? value : 0;
+function historyRetentionSetting(): number | undefined {
+  const value = getSetting('retention_history_days', DEFAULT_SETTINGS.retention_history_days);
+  // A damaged setting must neither opt in to archiving nor wipe existing history.
+  return ['-1', '0', '90', '365'].includes(value) ? Number(value) : undefined;
 }
 
 export async function cleanupExpired(): Promise<void> {
@@ -825,10 +826,6 @@ export async function cleanupExpired(): Promise<void> {
   try {
     const db = getDb();
     const retentionInboxDays = positiveRetentionSetting('retention_inbox_days', DEFAULT_SETTINGS.retention_inbox_days);
-    const retentionFailLogDays = positiveRetentionSetting('retention_faillog_days', DEFAULT_SETTINGS.retention_faillog_days);
-    const retentionActivityDays = positiveRetentionSetting('retention_activity_days', DEFAULT_SETTINGS.retention_activity_days);
-    const retentionInboundDays = positiveRetentionSetting('retention_inbound_days', DEFAULT_SETTINGS.retention_inbound_days);
-    const retentionHistoryDays = historyRetentionSetting();
 
     // 1. Close expired inboxes and release their pool resources immediately,
     //    so Outlook accounts / YYDS slots return to the pool at expiry time
@@ -883,11 +880,15 @@ export async function cleanupExpired(): Promise<void> {
     let purgedCount = 0;
     if (rows.length > 0) {
       const selectCurrent = db.prepare(`SELECT status, provider, address, target_service, created_at, closed_at, expires_at FROM inboxes WHERE id = ?`);
-      const archiveHistory = db.prepare(`INSERT OR IGNORE INTO inbox_history
+      const archiveHistory = db.prepare(`INSERT INTO inbox_history
         (inbox_id, provider, address, target_service, created_at, closed_at, expires_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)`);
-      const deleteClosed = db.prepare(`DELETE FROM inboxes WHERE id = ? AND status = 'closed' AND closed_at IS ? AND expires_at IS ?`);
+      const deleteClosed = db.prepare(`DELETE FROM inboxes
+        WHERE id = ? AND status = 'closed' AND provider IS ? AND address IS ? AND target_service IS ?
+          AND created_at IS ? AND closed_at IS ? AND expires_at IS ?`);
       db.transaction(() => {
+        const archive = historyRetentionSetting();
+        const cutoff = Date.now() - positiveRetentionSetting('retention_inbox_days', DEFAULT_SETTINGS.retention_inbox_days) * 86_400_000;
         for (const row of rows) {
           // Resource release awaits provider work. A row changed during that wait
           // must still be closed and past retention when its deletion is claimed.
@@ -896,17 +897,24 @@ export async function cleanupExpired(): Promise<void> {
             created_at: string | null; closed_at: string | null; expires_at: string | null;
           } | undefined;
           if (!current || current.status !== 'closed') continue;
+          // IDs are random in normal operation, but the row identity must not
+          // depend on that convention. A delete/reinsert with the same ID
+          // during provider cleanup must never be treated as the old row.
+          if (current.provider !== row.provider || current.address !== row.address
+            || current.target_service !== row.target_service || current.created_at !== row.created_at) continue;
           const end = parseInboxEndTimestamp(current);
           if (end === undefined) {
             unknownEndCount++;
             continue;
           }
-          if (end >= retentionCutoff) continue;
-          if (retentionHistoryDays !== 0) {
+          if (end >= cutoff) continue;
+          const deleted = deleteClosed.run(row.id, current.provider, current.address, current.target_service,
+            current.created_at, current.closed_at, current.expires_at).changes;
+          if (deleted && archive) {
             archiveHistory.run(row.id, current.provider, current.address, current.target_service,
               current.created_at, current.closed_at, current.expires_at);
           }
-          purgedCount += deleteClosed.run(row.id, current.closed_at, current.expires_at).changes;
+          purgedCount += deleted;
         }
       })();
     }
@@ -922,13 +930,17 @@ export async function cleanupExpired(): Promise<void> {
     let reapedIcloud = 0;
     let purgedInbound = 0;
     db.transaction(() => {
+      const retentionFailLogDays = positiveRetentionSetting('retention_faillog_days', DEFAULT_SETTINGS.retention_faillog_days);
+      const retentionActivityDays = positiveRetentionSetting('retention_activity_days', DEFAULT_SETTINGS.retention_activity_days);
+      const retentionInboundDays = positiveRetentionSetting('retention_inbound_days', DEFAULT_SETTINGS.retention_inbound_days);
+      const retentionHistoryDays = historyRetentionSetting();
       db.prepare(`DELETE FROM fail_log WHERE datetime(reported_at) < datetime('now', ?)`).run(`-${retentionFailLogDays} days`);
       db.prepare(`DELETE FROM activity_log WHERE datetime(created_at) < datetime('now', ?)`).run(`-${retentionActivityDays} days`);
       purgedInbound = purgeInboundMessages(retentionInboundDays);
       if (retentionHistoryDays === 0) {
         db.prepare(`DELETE FROM inbox_history`).run();
-      } else if (retentionHistoryDays !== -1) {
-        db.prepare(`DELETE FROM inbox_history WHERE datetime(archived_at) < datetime('now', ?)`)
+      } else if (retentionHistoryDays && retentionHistoryDays > 0) {
+        db.prepare(`DELETE FROM inbox_history WHERE archived_at < datetime('now', ?)`)
           .run(`-${retentionHistoryDays} days`);
       }
       // A surviving lease stays quarantined even after its overlapping peer is gone.

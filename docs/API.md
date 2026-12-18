@@ -175,6 +175,7 @@ close the current inbox before creating the next one on that account.
 | `status` | `active` / `closed` | Filter by status |
 | `provider` | e.g. `mailtm` | Filter by provider |
 | `for` | e.g. `twitter` | Filter by target service |
+| `q` | text (max 200 chars) | Literal substring search across ID, address, provider and target service |
 | `page` | integer (default 1) | Page number |
 | `pageSize` | integer (default 50, max 100) | Items per page |
 
@@ -199,6 +200,33 @@ close the current inbox before creating the next one on that account.
 ```
 
 ---
+
+### GET /api/inbox-history — Archived Inbox Metadata (Admin)
+
+Returns only rows that were archived during closed-inbox cleanup after the administrator
+explicitly enabled `retention_history_days`. This endpoint never returns credentials,
+`auth_data`, `api_base`, `owner_key`, message bodies or verification codes. It cannot
+restore a deleted inbox. It accepts the same `provider`, `for`, `q`, `page` and `pageSize` parameters;
+`q` searches `inbox_id`, address, provider and target service literally. Regular API
+keys receive 403.
+
+```json
+{
+  "inboxes": [{
+    "inbox_id": "abc123",
+    "provider": "mailtm",
+    "address": "user@domain.com",
+    "target_service": "twitter.com",
+    "created_at": "2025-01-01T00:00:00Z",
+    "closed_at": "2025-01-01T00:10:00Z",
+    "expires_at": "2025-01-01T00:10:00Z",
+    "archived_at": "2025-01-08T00:00:00Z"
+  }],
+  "page": 1,
+  "pageSize": 50,
+  "total": 1
+}
+```
 
 ### GET /api/inbox/:id — Get Inbox Detail
 
@@ -2198,6 +2226,15 @@ Mounted under `/api/admin`.
 ```json
 { "ok": true, "settings": { ... } }
 ```
+
+Retention values are whole days (1–10000). `retention_inbox_days` defaults to 7,
+`retention_inbound_days` to 2 (Worker messages, not mailbox metadata). The separate
+`retention_history_days` policy is `0` (default, off), `90`, `365` days from
+archival or `-1` (indefinite). To reduce it, include `confirmHistoryFrom` **outside**
+`settings` with the current string value, or the whole patch returns 409. Example:
+`{"settings":{"retention_history_days":90},"confirmHistoryFrom":"365"}`.
+The next cleanup removes expired archives, or all archives if disabled. Existing
+backup files are not rewritten. Invalid retention values reject the patch with 400.
 
 ### POST /api/admin/backup — Trigger Manual Backup
 

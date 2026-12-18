@@ -9,6 +9,7 @@ async function api(path, opts = {}) {
   const headers = { 'Content-Type': 'application/json', ...opts.headers };
   if (token) headers['Authorization'] = `Bearer ${token}`;
   const res = await fetch(API + path, { ...opts, headers });
+  if (token !== getToken()) throw new Error('Session changed');
   if (res.status === 401) { doLogout(); throw new Error('Unauthorized'); }
   let data;
   try { data = await res.json(); } catch { throw new Error(`HTTP ${res.status}`); }

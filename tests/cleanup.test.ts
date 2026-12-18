@@ -215,6 +215,24 @@ describe('expired inbox cleanup', () => {
     registry.unregister('fake');
   });
 
+  it('does not delete a row reinserted under the same ID while resources release', async () => {
+    const db = getDb();
+    setSetting('retention_inbox_days', '30');
+    insertHistoryInbox('reused-id', endTimestamp(31), null, 'closed', 'fake');
+    const provider = new FakeProvider();
+    registry.register(provider);
+    vi.spyOn(provider, 'releaseInbox').mockImplementation(async () => {
+      db.prepare(`DELETE FROM inboxes WHERE id = 'reused-id'`).run();
+      db.prepare(`INSERT INTO inboxes (id, provider, address, auth_data, created_at, closed_at, status)
+        VALUES ('reused-id', 'fake', 'new@example.test', '{}', datetime('now'), datetime('now', '-31 days'), 'closed')`).run();
+    });
+
+    await cleanupExpired();
+
+    expect(db.prepare(`SELECT address FROM inboxes WHERE id = 'reused-id'`).get()).toEqual({ address: 'new@example.test' });
+    registry.unregister('fake');
+  });
+
   it('releases assigned Outlook accounts before deleting stale inboxes', async () => {
     const db = getDb();
     db.prepare(

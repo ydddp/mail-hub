@@ -13,8 +13,13 @@ import { rescheduleIcloudPool } from '../providers/icloud-pool.js';
 const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS) as (keyof typeof DEFAULT_SETTINGS)[];
 
 function normalizeSettingValue(key: keyof typeof DEFAULT_SETTINGS, value: unknown): string {
-  if (key === 'backup_enabled' || key === 'icloud_pool_enabled') return value === '0' || value === false ? '0' : '1';
-  if (key === 'proxy_url') return String(value ?? '').trim();
+  if (key === 'backup_enabled' || key === 'icloud_pool_enabled') {
+    if (value === '0' || value === 0 || value === false) return '0';
+    if (value === '1' || value === 1 || value === true) return '1';
+    throw new Error(`Invalid value for setting '${key}'`);
+  }
+  if (key === 'proxy_url' && typeof value === 'string') return value.trim();
+  if (key === 'proxy_url') throw new Error('Invalid proxy_url');
   const raw = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
   if (!/^-?\d+$/.test(raw)) throw new Error(`Invalid value for setting '${key}'`);
   const n = Number(raw);
@@ -23,7 +28,7 @@ function normalizeSettingValue(key: keyof typeof DEFAULT_SETTINGS, value: unknow
     if (![0, 90, 365, -1].includes(n)) throw new Error(`Invalid value for setting '${key}'`);
     return String(n);
   }
-  if (n < 1) throw new Error(`Invalid value for setting '${key}'`);
+  if (n < 1 || (key.startsWith('retention_') && n > 10000)) throw new Error(`Invalid value for setting '${key}'`);
   // A pool target above what an Apple ID can ever hold is not a setting, it is
   // a way to spend the account. 750 is the lifetime cap on one ID.
   const ceiling = key === 'backup_interval_hours' ? 24 * 30
@@ -53,31 +58,31 @@ settingsRoutes.get('/admin/settings', (c) => {
 });
 
 settingsRoutes.patch('/admin/settings', async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  const updates = body.settings && typeof body.settings === 'object' ? body.settings : body;
+  const body = await c.req.json().catch(() => null);
+  const updates = body && Object.hasOwn(body, 'settings') ? body.settings : body;
+  if (!updates || typeof updates !== 'object' || Array.isArray(updates)) return c.json({ error: 'Invalid settings' }, 400);
   const saved: Record<string, string> = {};
-  let backupScheduleChanged = false;
-  let icloudScheduleChanged = false;
   try {
-    const normalized: Partial<Record<keyof typeof DEFAULT_SETTINGS, string>> = {};
     for (const key of SETTING_KEYS) {
-      if (updates[key] !== undefined) normalized[key] = normalizeSettingValue(key, updates[key]);
-    }
-    for (const [key, value] of Object.entries(normalized) as [keyof typeof DEFAULT_SETTINGS, string][]) {
-      setSetting(key, value);
-      saved[key] = value;
-      if (key === 'backup_enabled' || key === 'backup_interval_hours') backupScheduleChanged = true;
-      // The enabled switch is read per pass and needs no re-arm; the interval is
-      // baked into the running timer, so it does. backup has the same split.
-      if (key === 'icloud_pool_interval_minutes') icloudScheduleChanged = true;
+      if (updates[key] !== undefined) saved[key] = normalizeSettingValue(key, updates[key]);
     }
   } catch (error) {
     return c.json({ error: error instanceof Error ? error.message : 'Invalid setting' }, 400);
   }
-  if (backupScheduleChanged) {
+  const applied = getDb().transaction(() => {
+    if (saved.retention_history_days !== undefined) {
+      const old = getSetting('retention_history_days', DEFAULT_SETTINGS.retention_history_days);
+      const days = (value: string) => value === '-1' ? Infinity : Number(value);
+      if (days(saved.retention_history_days) < days(old) && body.confirmHistoryFrom !== old) return false;
+    }
+    for (const [key, value] of Object.entries(saved)) setSetting(key, value);
+    return true;
+  }).immediate();
+  if (!applied) return c.json({ error: 'Confirm the current history retention before reducing it' }, 409);
+  if ('backup_enabled' in saved || 'backup_interval_hours' in saved) {
     rescheduleBackup('settings updated');
   }
-  if (icloudScheduleChanged) {
+  if ('icloud_pool_interval_minutes' in saved) {
     rescheduleIcloudPool('settings updated');
   }
   return c.json({ ok: true, settings: saved });

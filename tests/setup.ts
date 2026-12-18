@@ -22,6 +22,7 @@ const TABLES = [
   'creation_recoveries',
   'imap_ambiguous_leases',
   'inboxes',
+  'inbox_history',
   'inbound_messages',
   'worker_ingest_key',
   'blocks',
