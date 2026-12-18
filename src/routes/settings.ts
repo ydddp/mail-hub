@@ -59,19 +59,17 @@ settingsRoutes.patch('/admin/settings', async (c) => {
   let backupScheduleChanged = false;
   let icloudScheduleChanged = false;
   try {
+    const normalized: Partial<Record<keyof typeof DEFAULT_SETTINGS, string>> = {};
     for (const key of SETTING_KEYS) {
-      if (updates[key] === undefined) continue;
-      const value = normalizeSettingValue(key, updates[key]);
+      if (updates[key] !== undefined) normalized[key] = normalizeSettingValue(key, updates[key]);
+    }
+    for (const [key, value] of Object.entries(normalized) as [keyof typeof DEFAULT_SETTINGS, string][]) {
       setSetting(key, value);
       saved[key] = value;
-      if (key === 'backup_enabled' || key === 'backup_interval_hours') {
-      backupScheduleChanged = true;
-    }
-    // The enabled switch is read per pass and needs no re-arm; the interval is
-    // baked into the running timer, so it does. backup has the same split.
-      if (key === 'icloud_pool_interval_minutes') {
-        icloudScheduleChanged = true;
-      }
+      if (key === 'backup_enabled' || key === 'backup_interval_hours') backupScheduleChanged = true;
+      // The enabled switch is read per pass and needs no re-arm; the interval is
+      // baked into the running timer, so it does. backup has the same split.
+      if (key === 'icloud_pool_interval_minutes') icloudScheduleChanged = true;
     }
   } catch (error) {
     return c.json({ error: error instanceof Error ? error.message : 'Invalid setting' }, 400);

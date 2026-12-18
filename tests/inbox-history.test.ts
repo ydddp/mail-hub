@@ -41,6 +41,15 @@ describe('inbox history and server-side inbox search', () => {
     expect(db.prepare(`SELECT inbox_id FROM inbox_history WHERE inbox_id = 'history-off'`).get()).toBeUndefined();
   });
 
+  it('rejects malformed or unsupported retention values instead of partially parsing them', async () => {
+    const response = await app.request('/api/admin/settings', {
+      method: 'PATCH', headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: { retention_history_days: '90days' } }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining('retention_history_days') });
+  });
+
   it('supports literal search and stable server pagination for inboxes', async () => {
     const db = getDb();
     for (const [id, address] of [['search-a', 'alpha@example.test'], ['search-b', 'beta@example.test']]) {
