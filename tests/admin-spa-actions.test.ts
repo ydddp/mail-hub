@@ -65,6 +65,24 @@ describe('admin SPA actions', () => {
     }
   });
 
+  it('renders the regular dashboard without requesting privileged activity or service data', async () => {
+    const source = read('js/views/dashboard.js').replace(/^(?:import|export) .*;\r?$/gm, '');
+    const calls: string[] = [];
+    const own = [{ id: 'my-inbox' }];
+    let rendered;
+    const grid = { classList: { toggle() {} } };
+    await runInNewContext(source + '\nloadDashboard()', {
+      _isAdmin: false, _pageState: {}, renderLoading() {}, toast() {},
+      loadActivity: () => calls.push('/activity'),
+      api: async (path: string) => { calls.push(path); return { inboxes: own }; },
+      document: { getElementById: (id: string) => id === 'dash-activity-panel' ? {} : null, querySelector: () => grid },
+      paginateTable: (_: string, rows: unknown[]) => { rendered = rows; },
+    });
+    expect(calls).not.toContain('/activity');
+    expect(calls).not.toContain('/services');
+    expect(rendered).toEqual(own);
+  });
+
   it('writes no inline event handler attributes', () => {
     const offenders: string[] = [];
     for (const path of sources) {

@@ -534,11 +534,13 @@ Close and release the inbox. Pool resources (Outlook accounts) are returned to t
 
 ### GET /api/providers — List Providers
 
-Returns all registered email providers with their capabilities and configuration.
+Returns registered providers and their capabilities. The top-level `isAdmin`
+boolean describes the authenticated caller; it does not grant access.
 
 **Response 200**:
 ```json
 {
+  "isAdmin": false,
   "providers": [
     {
       "name": "mailtm",

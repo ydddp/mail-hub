@@ -36,6 +36,14 @@ describe('inbox ownership isolation', () => {
     expect((await app.request(`/api/inbox/${id}`, { headers: authHeaders('owner-a') })).status).toBe(404);
   });
 
+  it('reports the authenticated role with providers without fetching any keys', async () => {
+    addKey('owner-a');
+    for (const [token, isAdmin] of [['admin-secret', true], ['owner-a', false]] as const) {
+      const res = await app.request('/api/providers', { headers: authHeaders(token) });
+      expect(await res.json()).toMatchObject({ isAdmin, providers: expect.any(Array) });
+    }
+  });
+
   it('filters inbox lists to the current API key', async () => {
     addKey('owner-a');
     addKey('owner-b');

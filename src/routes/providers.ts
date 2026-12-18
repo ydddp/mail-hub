@@ -16,7 +16,7 @@ providerRoutes.get('/providers', (c) => {
     ...m,
     rateStatus: rateLimiter.getCreateStatus(m.name),
   }));
-  return c.json({ providers });
+  return c.json({ providers, isAdmin: c.get('isAdmin') });
 });
 
 providerRoutes.get('/providers/:name', async (c) => {

@@ -28,8 +28,9 @@ async function doLogin(event) {
       headers: { 'Authorization': `Bearer ${token}` },
     });
     if (!res.ok) throw new Error(t('login.invalid_key'));
+    const session = await res.json();
     localStorage.setItem('token', token);
-    enterApp();
+    enterApp(session);
   } catch (e) {
     errEl.textContent = e.message || t('login.failed');
   } finally { btn.disabled = false; }
@@ -52,17 +53,17 @@ function doLogout() {
   if (hadSession) window.location.reload();
 }
 
-async function enterApp() {
+async function enterApp(session) {
   clearCodeSession();
   // Idempotent on reload (the head script already set it); the load-bearing
   // case is a fresh sign-in, where no token existed when the page opened.
   document.documentElement.classList.add('authed');
   try {
-    await api('/keys');
-    _isAdmin = true;
+    session ??= await api('/providers');
+    _isAdmin = session.isAdmin === true;
   } catch { _isAdmin = false; }
   for (const id of ['nav-keys', 'nav-settings', 'nav-services', 'nav-templates']) document.getElementById(id).hidden = !_isAdmin;
-  loadDashboard();
+  loadDashboard(session);
   applyLang();
   refreshNavLabels();
   refreshMobileMoreChrome();

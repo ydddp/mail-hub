@@ -1,5 +1,6 @@
 // js/views/dashboard.js — dashboard view.
 import { loadActivity } from '../components/activity.js';
+import { _isAdmin } from '../shell/session.js';
 import { _pageState, paginateTable } from '../components/pagination.js';
 import { on } from '../core/actions.js';
 import { api } from '../core/api.js';
@@ -8,8 +9,10 @@ import { emptyStateRow, esc, escAttr, iconBtn, inboxStatusBadge, renderLoading, 
 import { getCode, loadInboxes, viewInbox, viewMailbox } from './inboxes.js';
 // ─── Dashboard ───
 let _allDashInboxes = [];
-async function loadDashboard() {
-  loadActivity();
+async function loadDashboard(session) {
+  document.getElementById('dash-activity-panel').hidden = !_isAdmin;
+  document.querySelector('.dash-grid').classList.toggle('grid-2col', _isAdmin);
+  if (_isAdmin) loadActivity();
   renderLoading('dash-inboxes', 6);
   try {
     // "最近邮箱" is a history panel — closed inboxes belong here. What it must
@@ -19,18 +22,18 @@ async function loadDashboard() {
     // "recent" panel means. The headline count comes from `total` on an
     // active-only query, so it stays exact without paging either.
     const [provData, activeCount, recentData, rulesData, serviceData] = await Promise.all([
-      api('/providers'),
+      session ?? api('/providers'),
       api('/inboxes?status=active&page=1&pageSize=1'),
       api('/inboxes?page=1&pageSize=100'),
       api('/block-rules'),
-      api('/services'),
+      _isAdmin ? api('/services') : null,
     ]);
     const providers = provData.providers || [];
     const activeTotal = Number(activeCount.total) || 0;
     const recentInboxes = recentData.inboxes || [];
     const rules = rulesData.rules || [];
     const enabled = providers.filter(p => p.enabled).length;
-    const services = serviceData.summary?.totalServices ?? 0;
+    const services = serviceData?.summary?.totalServices ?? 0;
 
     const sys = document.getElementById('sys-status');
     if (sys) {
@@ -43,7 +46,7 @@ async function loadDashboard() {
           pair(t('dash.active_inboxes') || '活跃', activeTotal),
           pair(t('dash.active_providers') || '渠道', `${enabled}/${providers.length}`),
           pair(t('dash.block_rules') || '规则', rules.length),
-          pair(t('dash.tracked_services') || '服务', services),
+          ...(_isAdmin ? [pair(t('dash.tracked_services') || '服务', services)] : []),
         ].join('');
       }
     }
