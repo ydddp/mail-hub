@@ -2,6 +2,7 @@ import { parseTimestamp, toUtcIso, utcFields } from '../time.js';
 import { Hono } from 'hono';
 import { allRows, getDb, getRow } from '../db.js';
 import { requireAdmin, type AdminEnv } from './admin.js';
+import { parseClampedInt } from '../utils.js';
 
 export const serviceRoutes = new Hono<AdminEnv>();
 
@@ -91,27 +92,28 @@ serviceRoutes.get('/services', (c) => {
 });
 
 serviceRoutes.get('/services/:name', (c) => {
-  const name = decodeURIComponent(c.req.param('name'));
+  // Hono already returns a decoded route parameter. Decoding it again turns a
+  // literal percent sequence into a different service name.
+  const name = c.req.param('name');
   const db = getDb();
-
+  const pageSize = parseClampedInt(c.req.query('pageSize'), 50, 1, 100);
+  const inboxPage = parseClampedInt(c.req.query('inboxPage'), 1, 1, Number.MAX_SAFE_INTEGER);
+  const failurePage = parseClampedInt(c.req.query('failurePage'), 1, 1, Number.MAX_SAFE_INTEGER);
+  const blockPage = parseClampedInt(c.req.query('blockPage'), 1, 1, Number.MAX_SAFE_INTEGER);
   const stats = getRow<{ inbox_count: number; success_count: number; fail_count: number; discard_count: number; first_used_at: string | null; last_used_at: string | null }>(
     db,
     `SELECT inbox_count, success_count, fail_count, discard_count, first_used_at, last_used_at FROM service_stats WHERE name = ?`,
     name,
   );
-
-  const inboxes = db.prepare(
-    `SELECT id, provider, address, status, created_at FROM inboxes WHERE target_service = ? ORDER BY created_at DESC LIMIT 50`
-  ).all(name);
-
-  const failures = db.prepare(
-    `SELECT provider, domain, reported_at FROM fail_log WHERE service = ? ORDER BY reported_at DESC LIMIT 50`
-  ).all(name);
-
-  const blocks = db.prepare(
-    `SELECT id, domain, provider, blocked_at, reason FROM blocks WHERE service = ? ORDER BY blocked_at DESC`
-  ).all(name);
-
+  const inboxCount = getRow<{ count: number }>(db, `SELECT COUNT(*) AS count FROM inboxes WHERE target_service = ?`, name)!.count;
+  const failureCount = getRow<{ count: number }>(db, `SELECT COUNT(*) AS count FROM fail_log WHERE service = ?`, name)!.count;
+  const blockCount = getRow<{ count: number }>(db, `SELECT COUNT(*) AS count FROM blocks WHERE service = ?`, name)!.count;
+  const inboxes = allRows(db, `SELECT id, provider, address, status, created_at FROM inboxes
+    WHERE target_service = ? ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`, name, pageSize, (inboxPage - 1) * pageSize);
+  const failures = allRows(db, `SELECT provider, domain, reported_at FROM fail_log
+    WHERE service = ? ORDER BY reported_at DESC, rowid DESC LIMIT ? OFFSET ?`, name, pageSize, (failurePage - 1) * pageSize);
+  const blocks = allRows(db, `SELECT id, domain, provider, blocked_at, reason FROM blocks
+    WHERE service = ? ORDER BY blocked_at DESC, id DESC LIMIT ? OFFSET ?`, name, pageSize, (blockPage - 1) * pageSize);
   return c.json({
     name,
     stats: stats ? {
@@ -122,6 +124,8 @@ serviceRoutes.get('/services/:name', (c) => {
       firstUsed: toUtcIso(stats.first_used_at),
       lastUsed: toUtcIso(stats.last_used_at),
     } : null,
+    counts: { inboxes: inboxCount, failures: failureCount, blocks: blockCount },
+    pages: { inboxes: inboxPage, failures: failurePage, blocks: blockPage, pageSize },
     inboxes: inboxes.map((row) => utcFields(row, 'created_at')),
     failures: failures.map((row) => utcFields(row, 'reported_at')),
     blocks: blocks.map((row) => utcFields(row, 'blocked_at')),

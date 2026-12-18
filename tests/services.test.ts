@@ -148,6 +148,23 @@ describe('durable service stats', () => {
     expect(data.summary.totalServices).toBeGreaterThanOrEqual(1);
   });
 
+  it('paginates service detail sections without truncating the retained history', async () => {
+    for (let i = 0; i < 120; i++) insertInbox(`detail-${i}`, 'paged-service.test', i % 2 ? 'closed' : 'active');
+    const response = await app.request('/api/services/paged-service.test?inboxPage=2&pageSize=50', { headers: jsonHeaders() });
+    const data = await jsonOf<{ counts: { inboxes: number }; pages: { inboxes: number }; inboxes: unknown[] }>(response);
+    expect(response.status).toBe(200);
+    expect(data.counts.inboxes).toBe(120);
+    expect(data.pages.inboxes).toBe(2);
+    expect(data.inboxes).toHaveLength(50);
+  });
+
+  it('uses the service path as received instead of decoding it twice', async () => {
+    insertInbox('slash-service', 'part/name.test');
+    const response = await app.request(`/api/services/${encodeURIComponent('part/name.test')}`, { headers: jsonHeaders() });
+    expect(response.status).toBe(200);
+    expect((await response.json()).name).toBe('part/name.test');
+  });
+
   it('seedServiceStats backfills from retained history and is idempotent', () => {
     const db = getDb();
     insertInbox('seed-1', 'seeded.com', 'closed');

@@ -311,10 +311,11 @@ try {
         </div>
         <div class="header-actions">
           <input class="search-box" placeholder="搜索服务…" data-i18n-ph="svc.search" id="svc-search" data-on-input="filterServices">
+          <select id="svc-sort" data-on-change="filterServices"><option value="lastUsed-desc" data-i18n="svc.sort_recent">最近使用</option><option value="name-asc" data-i18n="svc.sort_name">名称 A–Z</option><option value="totalInboxes-desc" data-i18n="svc.sort_inboxes">累计邮箱</option><option value="failCount-desc" data-i18n="svc.sort_failures">失败数</option></select>
         </div>
       </div>
 
-      <div class="panel">
+      <div class="panel" id="svc-list-panel">
         <div class="panel-header"><span class="panel-title"><span data-i18n="svc.title">服务列表</span></span></div>
         <div class="table-wrap"><table>
           <thead><tr><th data-i18n="common.service">服务</th><th class="cell-end" data-i18n="svc.col_inboxes">总邮箱</th><th class="cell-end" data-i18n="svc.col_active">活跃</th><th class="cell-end" data-i18n="svc.col_success">成功</th><th class="cell-end" data-i18n="svc.col_failures">失败</th><th class="cell-end" data-i18n="svc.col_discards">弃用</th><th class="cell-end" data-i18n="svc.col_blocks">封禁</th><th data-i18n="common.last_used">最后使用</th><th data-i18n="common.actions">操作</th></tr></thead>
