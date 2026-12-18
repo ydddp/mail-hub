@@ -2257,6 +2257,17 @@ backup files are not rewritten. Invalid retention values reject the patch with 4
 { "backups": [ ... ] }
 ```
 
+Only completed regular files created by Mail Hub are listed. Temporary files,
+SQLite sidecars, links and hard-linked files are excluded.
+
+### POST /api/admin/backups/:filename/verify — Verify Backup
+
+Runs a read-only integrity and required-schema check in a worker. It does not
+replace the active database or prove that external providers are available.
+A successful response contains `integrityCheck: "ok"`, `tables`,
+`requiredTables` and `ok: true`; missing, corrupt, linked or wrong-schema files
+return `422 {"error":"Backup verification failed"}` without native file details.
+
 ### DELETE /api/admin/backups/:filename — Delete Backup
 
 **Response 200**:

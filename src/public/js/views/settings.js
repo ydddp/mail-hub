@@ -143,10 +143,17 @@ async function loadBackups() {
       <td class="mono">${esc(b.filename)}</td>
       <td>${fmtBytes(b.size)}</td>
       <td class="time">${fmtTime(b.createdAt, 'date')}</td>
-      <td>${iconBtn('trash', t('common.delete'), on('click', 'deleteBackup', b.filename), 'danger')}</td>
+      <td>${iconBtn('check', t('settings.verify_backup'), on('click', 'verifyBackup', b.filename), 'blue')}${iconBtn('trash', t('common.delete'), on('click', 'deleteBackup', b.filename), 'danger')}</td>
     </tr>
   `).join('');
   return data;
+}
+
+async function verifyBackup(filename) {
+  try {
+    const result = await api(`/admin/backups/${encodeURIComponent(filename)}/verify`, { method: 'POST' });
+    toast(result.ok ? t('toast.backup_verified') : t('toast.backup_invalid'), result.ok ? 'success' : 'error');
+  } catch (e) { toast(e.message, 'error'); }
 }
 
 async function deleteBackup(filename) {
@@ -214,4 +221,4 @@ function renderSystemInfo(info) {
     <tr><th>${t('settings.uptime')}</th><td>${Math.floor((info.uptime || 0) / 3600)} ${t('common.hours')} ${Math.floor(((info.uptime || 0) % 3600) / 60)} ${t('common.minutes')}</td></tr>
   `;
 }
-export { checkForUpdates, deleteBackup, loadSettings, resetProxyUrl, saveSettings, triggerBackup, updateProxySource };
+export { checkForUpdates, deleteBackup, loadSettings, resetProxyUrl, saveSettings, triggerBackup, updateProxySource, verifyBackup };

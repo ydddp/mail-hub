@@ -11,8 +11,9 @@
     "declaration": true,
     "sourceMap": true,
     "resolveJsonModule": true,
-    "isolatedModules": true
+    "isolatedModules": true,
+    "allowJs": true
   },
-  "include": ["src/**/*"],
+  "include": ["src/**/*.ts", "src/backup-worker.cjs"],
   "exclude": ["node_modules", "dist"]
 }

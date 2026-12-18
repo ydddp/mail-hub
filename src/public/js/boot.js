@@ -28,7 +28,7 @@ import { copyKeySecret, createKey, deleteKey, doDeleteKey, setKeyQuota, toggleKe
 import { batchCheckOutlook, batchDeleteOutlook, batchRenewOutlook, checkSingleOl, closeOutlookOauthDialog, copyOutlookOauthPassword, copyOutlookOauthUrl, deleteOlAccount, doBatchDeleteOl, doDeleteOl, filterOlAccounts, importOutlook, loadOutlook, loadOutlookAccounts, placeOutlookOauthPanel, refreshOutlookOauthLink, renewSingleOl, saveOlSettings, startOutlookOauth, submitOutlookOauthFinalUrl, submitOutlookOauthModal, toggleAllOl, toggleOutlookNewPassword } from './views/outlook.js';
 import { addSvcRule, moveDispatch, moveSvcRule, removeSvcRule, resetDispatchOrder, runDispatchPreview, saveDispatchOrder, saveServiceDispatch, setAutoDispatch, setServiceDispatchMode, setSvcRuleOthers, showDomains, showProviderDetail, toggleProvider } from './views/providers.js';
 import { closeServiceDetail, filterServices, loadServiceDetail } from './views/services.js';
-import { checkForUpdates, deleteBackup, resetProxyUrl, saveSettings, triggerBackup, updateProxySource } from './views/settings.js';
+import { checkForUpdates, deleteBackup, resetProxyUrl, saveSettings, triggerBackup, updateProxySource, verifyBackup } from './views/settings.js';
 import { applyTplPreset, deleteTpl, editTpl, hideTplEditor, saveTplProvider, showTplEditor, syncFormToJson, syncJsonToForm, testTpl, testTplProvider, toggleTpl } from './views/templates.js';
 import { batchCheckYyds, batchDeleteYyds, checkSingleYd, deleteYdAccount, doBatchDeleteYd, doDeleteYd, importYyds, loadYyds, toggleAllYd, toggleYdStatus, toggleYdWildcard } from './views/yyds.js';
 applyTheme();
@@ -64,7 +64,7 @@ actions({
   testIcloudAccount, testImapAccount, testTpl, testTplProvider, toggleAllImap, toggleAllInbox,
   toggleAllOl, toggleAllYd, toggleFoldPanel, toggleGmailRule, toggleKey, toggleKeySecret,
   toggleLang, toggleOutlookNewPassword, toggleParentOpen, toggleProvider, toggleRowMenu, toggleRule, toggleTheme, toggleTpl,
-  toggleYdStatus, toggleYdWildcard, triggerBackup, updateProxySource, viewIcloudMailbox, viewInbox,
+  toggleYdStatus, toggleYdWildcard, triggerBackup, updateProxySource, verifyBackup, viewIcloudMailbox, viewInbox,
   viewMailbox
 });
 initActions();

@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
-import { mkdirSync, existsSync, readdirSync, statSync, unlinkSync } from 'fs';
+import { mkdirSync, existsSync, readdirSync, statSync, unlinkSync, renameSync, lstatSync, realpathSync } from 'fs';
+import { Worker } from 'node:worker_threads';
 import { basename, dirname, join } from 'path';
 import { config } from './config.js';
 import { hashApiKey, encryptApiKey } from './crypto.js';
@@ -759,6 +760,20 @@ function backupPath(filename: string): string {
   return join(backupDir(), filename);
 }
 
+function nextBackupFilename(timestamp: string): string {
+  const base = `mail-${timestamp}`;
+  let suffix = 0;
+  let filename = `${base}.db`;
+  while (existsSync(join(backupDir(), filename))) filename = `${base}-${++suffix}.db`;
+  return filename;
+}
+
+function cleanupBackupSidecars(path: string): void {
+  for (const suffix of ['-wal', '-shm']) {
+    try { unlinkSync(`${path}${suffix}`); } catch { /* sidecar may not exist */ }
+  }
+}
+
 function backupInfo(filename: string): BackupInfo {
   const st = statSync(join(backupDir(), filename));
   return {
@@ -768,27 +783,86 @@ function backupInfo(filename: string): BackupInfo {
   };
 }
 
+let backupInFlight: Promise<BackupInfo> | undefined;
+
 export async function backupDb(): Promise<BackupInfo> {
-  const dir = backupDir();
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const filename = `mail-${timestamp}.db`;
-  await getDb().backup(join(dir, filename));
-  pruneBackups();
-  return backupInfo(filename);
+  if (backupInFlight) return backupInFlight;
+  backupInFlight = (async () => {
+    const dir = backupDir();
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const filename = nextBackupFilename(timestamp);
+    const temp = join(dir, `.${filename}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
+    try {
+      await getDb().backup(temp);
+      await verifyBackupFile(temp);
+      cleanupBackupSidecars(temp);
+      renameSync(temp, join(dir, filename));
+      cleanupBackupSidecars(join(dir, filename));
+      pruneBackups();
+      return backupInfo(filename);
+    } catch (error) {
+      cleanupBackupSidecars(temp);
+      try { unlinkSync(temp); } catch { /* failed backup cleanup is best effort */ }
+      throw error;
+    }
+  })();
+  try { return await backupInFlight; } finally { backupInFlight = undefined; }
+}
+
+export type BackupVerification = {
+  filename: string;
+  size: number;
+  integrityCheck: string;
+  tables: string[];
+  requiredTables: string[];
+  ok: boolean;
+};
+
+/** Open a backup read-only and prove it is a usable SQLite snapshot.
+ * This is intentionally a verification operation, not a live-file restore:
+ * replacing the active database while Hono and provider pools are running is
+ * unsafe and must be done as a stopped-process recovery procedure. */
+const BACKUP_SCHEMA: Record<string, string[]> = {
+  inboxes: ['id', 'provider', 'address', 'auth_data'], settings: ['key', 'value'], service_stats: ['name'],
+};
+
+async function verifyBackupFile(path: string): Promise<string[]> {
+  const worker = new Worker(new URL('./backup-worker.cjs', import.meta.url), { workerData: { path, schema: BACKUP_SCHEMA } });
+  try {
+    return await new Promise<string[]>((resolve, reject) => {
+      worker.once('message', result => resolve(result.tables));
+      worker.once('error', () => reject(new Error('Backup verification failed')));
+      worker.once('exit', code => { if (code !== 0) reject(new Error('Backup verification failed')); });
+    });
+  } finally { await worker.terminate(); }
+}
+
+export async function verifyBackup(filename: string): Promise<BackupVerification> {
+  const path = backupPath(filename);
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.nlink !== 1 || realpathSync(path) !== path) throw new Error('Backup verification failed');
+  const requiredTables = Object.keys(BACKUP_SCHEMA);
+  const tables = await verifyBackupFile(path);
+  return { filename, size: stat.size, integrityCheck: 'ok', tables, requiredTables, ok: requiredTables.every(table => tables.includes(table)) };
 }
 
 export function listBackups(): BackupInfo[] {
   const dir = backupDir();
   if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((filename) => /^mail-[0-9TZ-]+\.db$/.test(filename))
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => /^mail-[0-9TZ-]+\.db$/.test(entry.name) && entry.isFile())
+    .map(entry => entry.name)
+    .filter(filename => { try { const path = join(dir, filename); return statSync(path).nlink === 1 && realpathSync(path) === path; } catch { return false; } })
     .map(backupInfo)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export function deleteBackup(filename: string): void {
-  unlinkSync(backupPath(filename));
+  const path = backupPath(filename);
+  const stat = lstatSync(path);
+  if (!stat.isFile() || stat.nlink !== 1 || realpathSync(path) !== path) throw new Error('Invalid backup file');
+  unlinkSync(path);
 }
 
 function pruneBackups(): void {

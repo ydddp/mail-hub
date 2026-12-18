@@ -1,7 +1,7 @@
 import { toUtcIso } from '../time.js';
 import { Hono } from 'hono';
 import { existsSync, statSync } from 'fs';
-import { allRows, DEFAULT_SETTINGS, backupDb, deleteBackup, getDb, getSetting, listBackups, setSetting } from '../db.js';
+import { allRows, DEFAULT_SETTINGS, backupDb, deleteBackup, getDb, getSetting, listBackups, setSetting, verifyBackup } from '../db.js';
 import { config } from '../config.js';
 import { errorMessage } from '../errors.js';
 import { requireAdmin, type AdminEnv } from './admin.js';
@@ -89,8 +89,12 @@ settingsRoutes.patch('/admin/settings', async (c) => {
 });
 
 settingsRoutes.post('/admin/backup', async (c) => {
-  const backup = await backupDb();
-  return c.json({ ok: true, backup });
+  try {
+    const backup = await backupDb();
+    return c.json({ ok: true, backup });
+  } catch (error) {
+    return c.json({ error: 'Backup failed' }, 500);
+  }
 });
 
 settingsRoutes.get('/admin/backups', (c) => {
@@ -100,6 +104,15 @@ settingsRoutes.get('/admin/backups', (c) => {
 settingsRoutes.delete('/admin/backups/:filename', (c) => {
   deleteBackup(c.req.param('filename'));
   return c.json({ ok: true });
+});
+
+settingsRoutes.post('/admin/backups/:filename/verify', async (c) => {
+  try {
+    const result = await verifyBackup(c.req.param('filename'));
+    return c.json(result, result.ok ? 200 : 422);
+  } catch (error) {
+    return c.json({ error: 'Backup verification failed' }, 422);
+  }
 });
 
 settingsRoutes.get('/admin/system-info', (c) => {
