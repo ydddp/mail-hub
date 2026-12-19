@@ -330,7 +330,7 @@ describe('template creation durable asset contract', () => {
   it.each(BUILTIN_TEMPLATES.map(entry => entry.config.name))('keeps the shared %s builtin create path compatible', async (name) => {
     const cfg = config(name);
     const data = {
-      address: 'returned@recovery.example.test', id: 42, token: 'opaque-token',
+      address: 'returned@recovery.example.test', id: 42, token: 'opaque-token', key: 'opaque-inbox-key',
       email: name === 'tempmail-ing' ? { address: 'returned@recovery.example.test' } : 'returned@recovery.example.test',
       email_addr: 'returned@recovery.example.test', sid_token: 'opaque-sid', user: 'returned@recovery.example.test',
       data: { introduceSession: { id: 'opaque-session', addresses: [{ address: 'returned@recovery.example.test' }] } },

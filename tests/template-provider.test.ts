@@ -164,6 +164,41 @@ describe('template write retry safety', () => {
   });
 });
 
+describe('TempMailKey API v1 contract', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is enabled by default and uses the inbox key only for reads and deletion', async () => {
+    const base = 'https://tempmailkey.com/api/v1';
+    const summary = { id: 'm1', from: { address: 'sender@example.test' }, subject: 'Login', code: '482913', received_at: '2026-12-19T12:00:00Z' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ domains: ['a.test', 'b.test'] }))
+      .mockResolvedValueOnce(Response.json({ address: 'random@b.test', key: 'test-inbox-key' }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ messages: [summary] }))
+      .mockResolvedValueOnce(Response.json({ ...summary, text: 'Code 482913', html: '<b>482913</b>' }))
+      .mockResolvedValueOnce(Response.json({ deleted: true }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const provider = registry.get('tempmailkey')!;
+    expect(provider).toBeDefined();
+    expect(registry.getConfig('tempmailkey')).toEqual({ enabled: true, autoDispatch: true });
+    await expect(provider.getDomains()).resolves.toEqual(['a.test', 'b.test']);
+    const inbox = await provider.createInbox({ domain: 'b.test', username: 'ignored' });
+    expect(inbox.address).toBe('random@b.test');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ domain: 'b.test' });
+    const common = { id: 'm1', from: 'sender@example.test', subject: 'Login', receivedAt: '2026-12-19T12:00:00.000Z' };
+    await expect(provider.getMessages(inbox)).resolves.toEqual([{ ...common, excerpt: '482913' }]);
+    await expect(provider.getMessage(inbox, 'm1')).resolves.toMatchObject({ ...common, text: 'Code 482913', html: '<b>482913</b>' });
+    await provider.deleteInbox(inbox);
+    expect(fetchMock.mock.calls.map(([url, init]) => [init.method, url, new Headers(init.headers).get('Authorization')])).toEqual([
+      ['GET', `${base}/domains`, null],
+      ['POST', `${base}/inbox`, null],
+      ['GET', `${base}/inbox`, 'Bearer test-inbox-key'],
+      ['GET', `${base}/messages/m1`, 'Bearer test-inbox-key'],
+      ['DELETE', `${base}/inbox`, 'Bearer test-inbox-key'],
+    ]);
+  });
+});
+
 describe('TempMail.lol API v3 contract', () => {
   afterEach(() => vi.unstubAllGlobals());
 

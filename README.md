@@ -103,6 +103,7 @@ pm2 start ecosystem.config.cjs
 | Mail.tm | ✅ | REST | 数天 |
 | Mail.gw | ✅ | REST | 8 天 |
 | TempMail.lol | ✅ | REST | 1 小时 |
+| TempMailKey | ✅ | REST | 24 小时 |
 | TempMail.ing | ✅ | REST | 10 分钟 |
 | Temp-Mail.io | ✅ | REST | ~24 小时 |
 | Maildrop.cc | ✅ | GraphQL | ~24 小时（公开可读） |

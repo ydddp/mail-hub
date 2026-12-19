@@ -68,6 +68,24 @@ export const BUILTIN_TEMPLATES: BuiltinTemplate[] = [
   },
   {
     config: {
+      name: 'tempmailkey',
+      displayName: 'TempMailKey',
+      tier: 'free',
+      trustLevel: 1,
+      rateLimit: { createPerMinute: 10, pollPerMinute: 120 },
+      retention: '24h',
+      features: { customUsername: false, pollInbox: true, attachments: false },
+      apiBase: 'https://tempmailkey.com/api/v1',
+      auth: { type: 'none' },
+      domains: { mode: 'endpoint', path: '/domains', resultPath: 'domains' },
+      create: { path: '/inbox', method: 'POST', body: { domain: '{{domain}}' }, responseMapping: { address: 'address', authData: { token: 'key' } }, expiresIn: 86400 },
+      messages: { path: '/inbox', method: 'GET', authFrom: 'inbox', authField: 'token', resultPath: 'messages', itemMapping: { id: 'id', from: 'from.address', subject: 'subject', excerpt: 'code', receivedAt: 'received_at' } },
+      messageDetail: { path: '/messages/{{messageId}}', method: 'GET', authFrom: 'inbox', authField: 'token', responseMapping: { id: 'id', from: 'from.address', subject: 'subject', text: 'text', html: 'html', receivedAt: 'received_at' } },
+      deleteInbox: { path: '/inbox', method: 'DELETE', authFrom: 'inbox', authField: 'token' },
+    },
+  },
+  {
+    config: {
       name: 'tempmail-ing',
       displayName: 'TempMail.ing',
       tier: 'free',

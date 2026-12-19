@@ -89,6 +89,7 @@ Shipped as built-in templates. Enable, disable, edit, or delete from the **Custo
 | Mail.tm | ✅ | REST | Several days |
 | Mail.gw | ✅ | REST | 8 days |
 | TempMail.lol | ✅ | REST | 1 hour |
+| TempMailKey | ✅ | REST | 24 hours |
 | TempMail.ing | ✅ | REST | 10 min |
 | Temp-Mail.io | ✅ | REST | ~24 hours |
 | Maildrop.cc | ✅ | GraphQL | ~24 hours (publicly readable) |
