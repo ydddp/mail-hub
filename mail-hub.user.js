@@ -2,8 +2,8 @@
 // @name         Mail Hub 邮箱助手
 // @name:en      Mail Hub Assistant
 // @namespace    https://github.com/ydddp/mail-hub/userscript
-// @version      0.18.2
-// @description  用你自己的 Mail Hub 临时邮箱收取验证码，手动上报成功并关闭。
+// @version      0.18.3
+// @description  用你自己的 Mail Hub 获取邮箱、收验证码，手动上报成功、失败或弃用并关闭。
 // @description:en  Get a disposable inbox from your own Mail Hub on signup pages, fill in the address and code, then report and close.
 // @author       ydddp
 // @match        http://*/*
@@ -45,9 +45,9 @@
     "cap.codeAndLink": "验证码 + 链接",
     "cap.codeArrived": "收到验证码",
     "cap.linkArrived": "收到验证链接",
-    "cap.reporting": "正在上报注册成功…",
+    "cap.reporting": "正在上报结果…",
     "cap.reportUnknown": "上报结果待确认",
-    "cap.reported": "已上报成功，邮箱仍在收件",
+    "cap.reported": "结果已上报，邮箱仍在收件",
     "cap.closing": "正在关闭邮箱…",
     "cap.closeFailed": "关闭邮箱失败",
     "cap.closed": "已结束 · {provider}",
@@ -99,6 +99,26 @@
     "drawer.provider": "提供商",
     "drawer.providerSelect": "邮箱提供商",
     "drawer.providerAuto": "自动分配 · 按服务顺序",
+    "domain.mode": "域名方式",
+    "domain.parent": "父域名",
+    "domain.parentAuto": "自动选择",
+    "domain.parentSelect": "选择父域名",
+    "domain.none": "根域",
+    "domain.dictionary": "词典",
+    "domain.random": "随机",
+    "domain.mixed": "混合",
+    "domain.custom": "指定",
+    "domain.label": "子域名",
+    "domain.percent": "词典子域占比",
+    "domain.sample": "示例",
+    "domain.limit": "单个子域最多使用",
+    "domain.times": "次",
+    "domain.unlimited": "不限",
+    "domain.badLabel": "请输入一级子域名，如 team-a，不要带点或父域。",
+    "domain.badRatio": "子域比例应在 0% 到 100% 之间。",
+    "domain.badLimit": "次数请填正整数，留空表示不限。",
+    "domain.unavailable": "没有可分配的子域名，请检查标签、复用上限和 SMTP 接入状态。",
+    "domain.unsupported": "当前连接尚未确认支持子域名，请检查版本或改用根域。",
     "drawer.disabled": "（已停用）",
     "drawer.noPolling": "（不支持收件）",
     "drawer.limited": "（限流中）",
@@ -119,8 +139,12 @@
     "drawer.continue": "继续收取",
     "drawer.finish": "注册成功并结束",
     "drawer.end": "结束使用",
-    "drawer.reportOnly": "只上报成功，邮箱继续收件",
-    "drawer.discardEnd": "弃用此号并结束",
+    "drawer.reportOnly": "只报成功",
+    "drawer.reportKeep": "只上报成功，邮箱继续收件",
+    "drawer.fail": "上报失败",
+    "drawer.failWarning": "将为 {service} 记录一次失败，可能触发域名封禁。",
+    "drawer.failEnd": "上报失败并结束",
+    "drawer.discardEnd": "弃用并结束",
     "drawer.connection": "连接",
     "drawer.connectionNow": "连接：{name}",
     "drawer.switchConnection": "切换连接",
@@ -245,7 +269,7 @@
     "cap.codeAndLink": "Code + link",
     "cap.codeArrived": "Code received",
     "cap.linkArrived": "Link received",
-    "cap.reporting": "Reporting success…",
+    "cap.reporting": "Reporting result…",
     "cap.reportUnknown": "Report unconfirmed",
     "cap.reported": "Reported — still receiving",
     "cap.closing": "Closing the inbox…",
@@ -295,6 +319,26 @@
     "drawer.provider": "Provider",
     "drawer.providerSelect": "Mail provider",
     "drawer.providerAuto": "Auto · service order",
+    "domain.mode": "Domain mode",
+    "domain.parent": "Parent domain",
+    "domain.parentAuto": "Auto",
+    "domain.parentSelect": "Choose a parent domain",
+    "domain.none": "Root",
+    "domain.dictionary": "Words",
+    "domain.random": "Random",
+    "domain.mixed": "Mix",
+    "domain.custom": "Custom",
+    "domain.label": "Label",
+    "domain.percent": "Word subdomain share",
+    "domain.sample": "Example",
+    "domain.limit": "Uses per subdomain",
+    "domain.times": "max",
+    "domain.unlimited": "No limit",
+    "domain.badLabel": "Enter one label such as team-a, without dots or the parent domain.",
+    "domain.badRatio": "Choose a subdomain share between 0% and 100%.",
+    "domain.badLimit": "Enter a positive integer or leave blank for no limit.",
+    "domain.unavailable": "No subdomain available. Check the label, reuse limit and SMTP setup.",
+    "domain.unsupported": "Subdomain support is unconfirmed. Check the server version or use Root.",
     "drawer.disabled": " (disabled)",
     "drawer.noPolling": " (cannot receive)",
     "drawer.limited": " (rate limited)",
@@ -315,7 +359,11 @@
     "drawer.continue": "Keep receiving",
     "drawer.finish": "Done, it worked",
     "drawer.end": "Close inbox",
-    "drawer.reportOnly": "Report success, keep receiving",
+    "drawer.reportOnly": "Success only",
+    "drawer.reportKeep": "Report success, keep receiving",
+    "drawer.fail": "Report failure",
+    "drawer.failWarning": "This counts as a failure for {service} and may trigger a domain block.",
+    "drawer.failEnd": "Report failure & close",
     "drawer.discardEnd": "Discard & close",
     "drawer.connection": "Connection",
     "drawer.connectionNow": "Connection: {name}",
@@ -1517,6 +1565,28 @@
     const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
     return host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
   }
+  function domainMailFields(choice) {
+    const { mode, percent = 50, maxUses = "1" } = choice;
+    const domain = choice.domain?.trim().toLowerCase() ?? "";
+    if (mode === "none") return domain ? { domain } : {};
+    const label = choice.label?.trim().toLowerCase() ?? "";
+    if (mode === "custom" && (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label) || label.startsWith("xn--"))) {
+      throw new ApiError("invalid", t("domain.badLabel"));
+    }
+    if (mode === "mixed" && (!Number.isFinite(percent) || percent < 0 || percent > 100)) {
+      throw new ApiError("invalid", t("domain.badRatio"));
+    }
+    if (maxUses !== "" && (!/^[1-9]\d*$/.test(maxUses) || !Number.isSafeInteger(Number(maxUses)))) {
+      throw new ApiError("invalid", t("domain.badLimit"));
+    }
+    return {
+      ...domain ? { domain } : {},
+      ...mode === "custom" ? { subdomain: label } : { subdomainMode: mode },
+      ...mode === "mixed" ? { subdomainRatio: percent / 100 } : {},
+      ...maxUses !== "1" ? { subdomainReuse: true } : {},
+      ...maxUses && maxUses !== "1" ? { subdomainMaxUses: Number(maxUses) } : {}
+    };
+  }
   var DEFAULT_TIMEOUT_MS = 2e4;
   function headerValue(headers, name) {
     if (!headers) return void 0;
@@ -1609,6 +1679,19 @@
       }
       return { status: response.status, payload, headers: response.headers };
     }
+    async function report(inboxId, service, outcome) {
+      const normalized = normalizeService(service);
+      if (!normalized) throw new ApiError("invalid", t("err.badService"));
+      const { payload } = await request(
+        "POST",
+        endpoint(`/api/inbox/${encodeURIComponent(inboxId)}/report`),
+        { ...outcome === "success" ? { success: true } : { outcome }, service: normalized },
+        options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+      );
+      const record = asRecord(payload);
+      if (record?.ok !== true) throw new ApiError("protocol", t("note.reportUnknown"));
+      return { ok: true, action: typeof record.action === "string" ? record.action : void 0 };
+    }
     return {
       async listProviders() {
         const { payload } = await request("GET", endpoint("/api/providers"), void 0, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -1625,7 +1708,7 @@
             enabled: record.enabled !== false,
             autoDispatch: record.autoDispatch !== false,
             tier: record.tier === "paid" ? "paid" : "free",
-            features: { pollInbox: features?.pollInbox === true },
+            features: { pollInbox: features?.pollInbox === true, subdomains: features?.subdomains === true },
             rateStatus: {
               available: rate?.available !== false,
               nextAvailableAt: typeof rate?.nextAvailableAt === "string" ? rate.nextAvailableAt : null,
@@ -1634,11 +1717,30 @@
           }];
         });
       },
+      async listProviderDomains(provider) {
+        const { payload } = await request(
+          "GET",
+          endpoint(`/api/providers/${encodeURIComponent(provider)}/domains`),
+          void 0,
+          options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+        );
+        const record = asRecord(payload);
+        const domains = record?.domains;
+        if (!record || !Array.isArray(domains) || !domains.every((domain) => typeof domain === "string")) {
+          throw new ApiError("protocol", "提供商域名列表格式不符合预期");
+        }
+        return {
+          provider: typeof record.provider === "string" ? record.provider : provider,
+          domainMode: typeof record.domainMode === "string" ? record.domainMode : "preselect",
+          domains
+        };
+      },
       async createInbox(input) {
         const service = normalizeService(input.service);
         if (!service) throw new ApiError("invalid", t("err.badService"));
         const body = { for: service, needPolling: true };
         if (input.provider) body.provider = input.provider;
+        if (input.provider === "imap" && input.domainMail) Object.assign(body, domainMailFields(input.domainMail));
         const { payload } = await request(
           "POST",
           endpoint("/api/inbox"),
@@ -1779,30 +1881,9 @@
           html: typeof record.html === "string" ? record.html : null
         };
       },
-      async reportSuccess(inboxId, service) {
-        const normalized = normalizeService(service);
-        if (!normalized) throw new ApiError("invalid", t("err.badService"));
-        const { payload } = await request(
-          "POST",
-          endpoint(`/api/inbox/${encodeURIComponent(inboxId)}/report`),
-          { success: true, service: normalized },
-          options.timeoutMs ?? DEFAULT_TIMEOUT_MS
-        );
-        const record = asRecord(payload);
-        return { ok: record?.ok !== false, action: typeof record?.action === "string" ? record.action : void 0 };
-      },
-      async reportDiscard(inboxId, service) {
-        const normalized = normalizeService(service);
-        if (!normalized) throw new ApiError("invalid", t("err.badService"));
-        const { payload } = await request(
-          "POST",
-          endpoint(`/api/inbox/${encodeURIComponent(inboxId)}/report`),
-          { outcome: "discard", service: normalized },
-          options.timeoutMs ?? DEFAULT_TIMEOUT_MS
-        );
-        const record = asRecord(payload);
-        return { ok: record?.ok !== false, action: typeof record?.action === "string" ? record.action : void 0 };
-      },
+      reportSuccess: (id, service) => report(id, service, "success"),
+      reportDiscard: (id, service) => report(id, service, "discard"),
+      reportFailure: (id, service) => report(id, service, "fail"),
       async closeInbox(inboxId) {
         const { payload } = await request(
           "DELETE",
@@ -1965,7 +2046,7 @@
   }
 
   // userscript/src/panel.css
-  var panel_default = "/* Tokens are the admin console's (src/public/css/tokens.css), so the assistant reads as the\n   same product. light-dark() follows :host's color-scheme, which the theme\n   setting pins. */\n:host {\n  --bg: light-dark(oklch(.975 .002 260), oklch(.17 .005 260));\n  --bg2: light-dark(oklch(1 0 0), oklch(.205 .005 260));\n  --bg3: light-dark(oklch(.955 .003 260), oklch(.25 .005 260));\n  --border: light-dark(oklch(.905 .004 260), oklch(.29 .006 260));\n  --border2: light-dark(oklch(.82 .005 260), oklch(.35 .006 260));\n  --text: light-dark(oklch(.21 .008 260), oklch(.95 .004 260));\n  --text2: light-dark(oklch(.47 .01 260), oklch(.75 .008 260));\n  --text3: light-dark(oklch(.54 .01 260), oklch(.6 .01 260));\n  --emerald: light-dark(#0d7f64, #34d399);\n  --emerald-hover: light-dark(#086d57, #2bc48a);\n  --amber: light-dark(#9a5b18, #fbbf24);\n  --rose: light-dark(#b4234f, #fb7185);\n  --on-accent: light-dark(#fff, oklch(.17 .005 260));\n  --shadow: 0 10px 28px light-dark(oklch(.2 .01 260 / .16), oklch(0 0 0 / .55)), 0 1px 3px light-dark(oklch(.2 .01 260 / .08), oklch(0 0 0 / .3));\n  --focus-ring: 0 0 0 3px color-mix(in oklab, var(--emerald) 35%, transparent);\n  --radius: 10px;\n  --radius-sm: 7px;\n  --spring: linear(0, 0.07, 0.208, 0.362, 0.501, 0.618, 0.715, 0.788, 0.846, 0.887, 0.918, 0.942, 0.958, 0.97, 0.979, 0.985, 0.989, 0.992, 0.995, 0.996, 1);\n  --spring-ms: 374ms;\n  --ease-out: cubic-bezier(.23, 1, .32, 1);\n  --sans: 'Outfit', 'Noto Sans SC', system-ui, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;\n  --mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, 'SFMono-Regular', Menlo, monospace;\n\n  all: initial;\n  position: fixed;\n  z-index: 2147483000;\n  top: 16px;\n  left: auto;\n  color: var(--text);\n  font: 400 14px/1.5 var(--sans);\n  font-variant-numeric: tabular-nums;\n  -webkit-font-smoothing: antialiased;\n  text-align: left;\n  letter-spacing: normal;\n}\n:host([data-theme='light']) { color-scheme: light; }\n:host([data-theme='dark']) { color-scheme: dark; }\n\n*, *::before, *::after { box-sizing: border-box; }\n[hidden] { display: none !important; }\n::selection { background: color-mix(in oklab, var(--emerald) 28%, transparent); color: var(--text); }\np { margin: 0; }\nul { margin: 0; padding: 0; list-style: none; }\n.ico { flex: none; display: block; }\n\nbutton, select, input { font: inherit; color: inherit; margin: 0; }\nbutton { cursor: pointer; background: none; border: 0; padding: 0; }\nbutton:focus-visible, .value:focus-visible { outline: 2px solid var(--emerald); outline-offset: 2px; border-radius: var(--radius-sm); }\n\n/* ---------------------------------------------------------------- shell */\n.shell {\n  /* Narrowed in placeShell when the visible area is smaller (100vw counts the scrollbar). */\n  width: 388px;\n  display: flex;\n  flex-direction: column;\n  position: relative;\n}\n\n.capsule {\n  height: 60px;\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  padding: 0 8px 0 10px;\n  background: var(--bg2);\n  border: 1px solid var(--border);\n  border-radius: var(--radius);\n  box-shadow: var(--shadow);\n  cursor: grab;\n  touch-action: none;\n  user-select: none;\n  position: relative;\n  z-index: 1;\n}\n.capsule.dragging { cursor: grabbing; }\n\n.mark {\n  flex: none;\n  width: 26px;\n  height: 26px;\n  border-radius: 7px;\n  display: grid;\n  place-items: center;\n  background: var(--emerald);\n  color: var(--on-accent);\n  font: 600 15px/1 var(--sans);\n  letter-spacing: -.02em;\n}\n\n.face { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }\n.status { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--text2); white-space: nowrap; }\n.status > span:first-of-type { overflow: hidden; text-overflow: ellipsis; }\n.tick { flex: none; font-family: var(--mono); font-size: 11.5px; color: var(--text3); }\n.dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--text3); }\n.capsule[data-tone='wait'] .dot { background: var(--emerald); animation: pulse 1.6s var(--ease-out) infinite; }\n.capsule[data-tone='ok'] .dot { background: var(--emerald); }\n.capsule[data-tone='warn'] .dot { background: var(--amber); }\n.capsule[data-tone='error'] .dot { background: var(--rose); }\n.capsule[data-tone='warn'] .status > span:first-of-type { color: var(--amber); }\n.capsule[data-tone='error'] .status > span:first-of-type { color: var(--rose); }\n@keyframes pulse {\n  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--emerald) 55%, transparent); }\n  100% { box-shadow: 0 0 0 6px transparent; }\n}\n\n.value-slot { position: relative; height: 26px; min-width: 0; }\n.value-slot.rolling { overflow: hidden; }\n.value {\n  position: absolute;\n  inset: 0;\n  display: block;\n  width: 100%;\n  text-align: left;\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n  font: 500 15px/26px var(--sans);\n  color: var(--text);\n  cursor: pointer;\n  user-select: text;\n}\n.value.leaving { pointer-events: none; }\n.value[data-kind='code'] { font: 600 24px/26px var(--mono); letter-spacing: .14em; color: var(--emerald); }\n.value[data-kind='address'] { font: 500 13px/26px var(--mono); letter-spacing: -.02em; }\n.value[data-kind='domain'] { font: 500 16px/26px var(--sans); }\n.value[data-kind='muted'] { color: var(--text3); font-weight: 400; cursor: default; }\n\n/* The one primary of the capsule. */\n.cta {\n  flex: none;\n  height: 36px;\n  padding: 0 14px;\n  border-radius: var(--radius-sm);\n  background: var(--emerald);\n  color: var(--on-accent);\n  font: 600 13px/1 var(--sans);\n  white-space: nowrap;\n  position: relative;\n  transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out);\n}\n.cta:hover { background: var(--emerald-hover); }\n.cta.quiet { background: var(--bg3); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }\n.cta.quiet:hover { background: color-mix(in oklab, var(--text) 8%, var(--bg3)); }\n.cta[data-loading], .cta:disabled { cursor: progress; }\n\n[data-loading] { color: transparent !important; }\n[data-loading]::after {\n  content: '';\n  position: absolute;\n  inset: 0;\n  margin: auto;\n  width: 14px;\n  height: 14px;\n  border-radius: 50%;\n  border: 2px solid;\n  border-color: var(--on-accent) var(--on-accent) transparent transparent;\n  animation: spin .7s linear infinite;\n}\n.btn[data-loading]::after { border-color: var(--text2) var(--text2) transparent transparent; }\n.btn.primary[data-loading]::after { border-color: var(--on-accent) var(--on-accent) transparent transparent; }\n@keyframes spin { to { transform: rotate(360deg); } }\n\n.icon {\n  flex: none;\n  width: 30px;\n  height: 30px;\n  display: grid;\n  place-items: center;\n  border-radius: var(--radius-sm);\n  color: var(--text2);\n  transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out);\n}\n.icon:hover { background: var(--bg3); color: var(--text); }\n.icon.sm { width: 26px; height: 26px; }\n[data-action='drawer'] .ico { transition: transform var(--spring-ms) var(--spring); }\n[data-action='drawer'][aria-expanded='true'] .ico { transform: rotate(180deg); }\n\n/* ---------------------------------------------------------------- drawer\n   grid-template-rows 0fr ⇄ 1fr: one transition, so closing is the opening\n   played backwards, and nothing waits on an end event. */\n.drawer {\n  display: grid;\n  grid-template-rows: 0fr;\n  margin-top: 0;\n  opacity: 0;\n  visibility: hidden;\n  transition:\n    grid-template-rows var(--spring-ms) var(--spring),\n    margin-top var(--spring-ms) var(--spring),\n    opacity 180ms var(--ease-out),\n    visibility 0s linear var(--spring-ms);\n}\n.drawer[data-open='true'] {\n  grid-template-rows: 1fr;\n  margin-top: 6px;\n  opacity: 1;\n  visibility: visible;\n  transition:\n    grid-template-rows var(--spring-ms) var(--spring),\n    margin-top var(--spring-ms) var(--spring),\n    opacity 180ms var(--ease-out),\n    visibility 0s linear 0s;\n}\n.drawer-clip { min-height: 0; overflow: hidden; }\n.drawer-body {\n  background: var(--bg2);\n  border: 1px solid var(--border);\n  border-radius: var(--radius);\n  box-shadow: var(--shadow);\n  margin-bottom: 14px;\n  max-height: calc(100vh - 110px);\n  max-height: calc(100dvh - 110px);\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  scrollbar-width: thin;\n  scrollbar-color: var(--border2) transparent;\n}\n\n.pane { display: flex; flex-direction: column; }\n.pane > * { padding-left: 14px; padding-right: 14px; }\n\n.line { display: flex; align-items: center; gap: 10px; min-height: 44px; border-bottom: 1px solid var(--border); }\n.line.head { min-height: 40px; }\n.line.edit { gap: 8px; padding-top: 8px; padding-bottom: 8px; }\n.key { flex: none; width: 44px; font-size: 12px; color: var(--text2); }\n/* English labels (Language, Provider, Shortcut) are longer than two characters. */\n:host([lang='en']) .key { width: auto; min-width: 60px; }\n.val { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }\n.val.missing { color: var(--amber); }\n.mono { font-family: var(--mono); font-size: 13px; letter-spacing: -.01em; }\n.muted { color: var(--text3); }\n.title { font-weight: 600; font-size: 14px; flex: 1; }\n.time { margin-left: auto; font: 12px var(--mono); color: var(--text3); }\n\n.block { padding-top: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }\n.block > .line { border-bottom: 0; min-height: 28px; }\n.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.row.end { justify-content: flex-end; }\n.stack { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding-top: 8px; padding-bottom: 10px; }\n\nselect, input {\n  height: 32px;\n  min-width: 0;\n  padding: 0 10px;\n  background: var(--bg2);\n  border: 1px solid var(--border);\n  border-radius: var(--radius-sm);\n  font-size: 13px;\n  outline: none;\n  transition: border-color 180ms var(--ease-out), box-shadow 180ms var(--ease-out);\n}\nselect:hover, input:hover { border-color: var(--border2); }\nselect:focus-visible, input:focus-visible { border-color: var(--emerald); box-shadow: var(--focus-ring); }\n.line select { flex: 1; }\n.line.edit input { flex: 1; }\ninput::placeholder { color: var(--text3); }\n\n.btn {\n  height: 32px;\n  padding: 0 12px;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  border-radius: var(--radius-sm);\n  background: var(--bg3);\n  border: 1px solid var(--border);\n  font: 500 13px/1 var(--sans);\n  white-space: nowrap;\n  position: relative;\n  transition: background-color 180ms var(--ease-out), border-color 180ms var(--ease-out);\n}\n.btn:hover { border-color: var(--border2); background: color-mix(in oklab, var(--text) 5%, var(--bg3)); }\n.btn.primary { background: var(--emerald); border-color: var(--emerald); color: var(--on-accent); }\n.btn.primary:hover { background: var(--emerald-hover); border-color: var(--emerald-hover); }\n.btn.danger { background: transparent; border-color: var(--rose); color: var(--rose); }\n.btn.danger:hover { background: color-mix(in oklab, var(--rose) 12%, transparent); }\n.btn.grow { flex: 1; }\n.btn:disabled { opacity: .5; cursor: not-allowed; }\n\n.link {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  height: 28px;\n  padding: 0 4px;\n  margin-left: -4px;\n  border-radius: 5px;\n  font-size: 13px;\n  color: var(--text2);\n}\n.link:hover { color: var(--text); }\n.row .link:last-child:not(:first-child) { margin-left: auto; }\n\n.note { font-size: 12px; color: var(--text2); padding-top: 8px; padding-bottom: 8px; }\n.note.warn { color: var(--amber); }\n.note.banner { order: 0; margin: 10px 14px 2px; padding: 8px 10px; border-radius: var(--radius-sm); font-size: 12.5px; color: var(--rose); background: color-mix(in oklab, var(--rose) 10%, var(--bg2)); }\n.note.banner[data-tone='warn'] { color: var(--amber); background: color-mix(in oklab, var(--amber) 10%, var(--bg2)); }\n.note.error { color: var(--rose); background: color-mix(in oklab, var(--rose) 10%, var(--bg2)); border-radius: var(--radius-sm); margin: 4px 14px; padding: 8px 10px; }\n.lead { font-size: 13px; color: var(--text2); padding-top: 14px; padding-bottom: 6px; }\n.field { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; padding-bottom: 4px; }\n.field > span { font-size: 12px; font-weight: 500; color: var(--text2); }\n.pane[data-pane='connect'] .row.end { padding-top: 10px; padding-bottom: 14px; }\n\n.confirm { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: var(--radius-sm); background: color-mix(in oklab, var(--rose) 8%, var(--bg2)); }\n.confirm p { font-size: 13px; }\n\n.subject { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }\n.from { font-size: 12px; color: var(--text2); overflow-wrap: anywhere; margin-top: -6px; }\n.codes { display: flex; flex-direction: column; gap: 6px; }\n.codes li { display: grid; grid-template-columns: 1fr auto; grid-template-areas: 'code acts' 'ctx acts'; align-items: center; column-gap: 10px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg3); }\n.codes .code { grid-area: code; font: 600 18px/1.3 var(--mono); letter-spacing: .1em; color: var(--emerald); overflow-wrap: anywhere; user-select: text; }\n.codes .context { grid-area: ctx; font-size: 12px; color: var(--text2); overflow-wrap: anywhere; }\n.codes .acts { grid-area: acts; display: flex; gap: 6px; }\n.codes .btn { height: 28px; padding: 0 10px; background: var(--bg2); }\n.linkrow { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg3); }\n.linkrow .val { font-weight: 500; }\n.linkrow .btn { height: 28px; padding: 0 10px; background: var(--bg2); }\n.body {\n  margin: 0;\n  max-height: 200px;\n  overflow: auto;\n  padding: 10px;\n  border-radius: var(--radius-sm);\n  background: var(--bg);\n  font: 12px/1.6 var(--mono);\n  color: var(--text2);\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n  user-select: text;\n}\n\n.finish { gap: 6px; }\n.finish .btn { height: 36px; }\n.finish-links { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; }\n.finish .link { align-self: center; margin-left: 0; font-size: 12px; }\n\n.foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; font-size: 12px; color: var(--text3); }\n.conn-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.foot .conn-pick { flex: 1; height: 28px; font-size: 12px; max-width: 280px; }\n\n.conns { display: flex; flex-direction: column; padding-bottom: 6px; border-bottom: 1px solid var(--border); }\n.conns .line { border-bottom: 0; }\n.conns .line .link { margin-left: auto; }\n.conn-list { display: flex; flex-direction: column; gap: 4px; }\n.conn-list li { display: flex; align-items: center; gap: 4px; border-radius: var(--radius-sm); padding-right: 4px; }\n.conn-list li.active { background: var(--bg3); }\n.conn-pick-row { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm); text-align: left; }\n.conn-pick-row:hover { background: color-mix(in oklab, var(--text) 4%, transparent); }\n.conn-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.conn-list li.active .conn-name::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px 0; border-radius: 50%; background: var(--emerald); }\n.conn-host { min-width: 0; font: 12px var(--mono); color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.btn.sm { height: 26px; padding: 0 8px; font-size: 12px; }\n\n.seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--radius-sm); background: var(--bg3); border: 1px solid var(--border); }\n.seg button { height: 26px; padding: 0 10px; border-radius: 5px; font-size: 12px; color: var(--text2); transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out); }\n.seg button[aria-checked='true'] { background: var(--bg2); color: var(--text); box-shadow: 0 1px 2px light-dark(oklch(.2 .01 260 / .12), oklch(0 0 0 / .4)); }\n\n/* ---------------------------------------------------------------- feedback\n   Feedback borrows the status line; .sr only carries it to screen readers. */\n.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }\n.capsule[data-flash] .status > span:first-of-type { color: var(--emerald); }\n.capsule[data-flash] .dot { background: var(--emerald); animation: none; }\n\n/* Live run: the message leads, meta rows sink to the bottom and get quieter. */\n.pane[data-pane='main'][data-live='true'] > .res { order: 1; }\n.pane[data-pane='main'][data-live='true'] > .addr { order: 2; }\n.pane[data-pane='main'][data-live='true'] > .finish { order: 3; }\n.pane[data-pane='main'][data-live='true'] > .meta { order: 4; min-height: 36px; }\n.pane[data-pane='main'][data-live='true'] > .meta .val { font-size: 13px; color: var(--text2); }\n.pane[data-pane='main'][data-live='true'] > .foot { order: 5; }\n\n\n/* ---------------------------------------------------------------- edge tab */\n.tab {\n  width: 44px;\n  height: 44px;\n  display: grid;\n  place-items: center;\n  background: var(--bg2);\n  border: 1px solid var(--border);\n  box-shadow: var(--shadow);\n  border-radius: var(--radius);\n  cursor: grab;\n  touch-action: none;\n  transition: transform var(--spring-ms) var(--spring);\n}\n.tab { position: relative; }\n.tab .mark { width: 22px; height: 22px; font-size: 13px; border-radius: 6px; }\n/* New mail while tucked away: a badge, never a popup or a focus grab. */\n.tab::after {\n  content: '';\n  position: absolute;\n  top: 5px;\n  left: 5px;\n  width: 9px;\n  height: 9px;\n  border-radius: 50%;\n  background: var(--amber);\n  box-shadow: 0 0 0 2px var(--bg2);\n  opacity: 0;\n  transform: scale(.4);\n  transition: opacity 180ms var(--ease-out), transform var(--spring-ms) var(--spring);\n}\n.tab.unseen::after { opacity: 1; transform: none; }\n:host([data-dock='left']) .tab::after { left: auto; right: 5px; }\n.tab.dragging { cursor: grabbing; transition: none; }\n/* The padding is the part tucked past the edge (TAB_TUCK in panel.ts); it is\n   wider than the 10px hover slide so the tab never comes loose from the edge. */\n:host([data-dock='right']) .tab { border-radius: var(--radius) 0 0 var(--radius); border-right: 0; padding-right: 16px; }\n:host([data-dock='left']) .tab { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; padding-left: 16px; }\n:host([data-dock='right']) .tab:is(:hover, :focus-visible) { transform: translateX(-10px); }\n:host([data-dock='left']) .tab:is(:hover, :focus-visible) { transform: translateX(10px); }\n\n/* ---------------------------------------------------------------- fill ring */\n.ring {\n  position: fixed;\n  border-radius: 9px;\n  box-shadow: 0 0 0 2px var(--emerald), 0 0 0 6px color-mix(in oklab, var(--emerald) 22%, transparent);\n  pointer-events: none;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  *, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; animation: none !important; }\n}\n";
+  var panel_default = "/* Tokens are the admin console's (src/public/css/tokens.css), so the assistant reads as the\n   same product. light-dark() follows :host's color-scheme, which the theme\n   setting pins. */\n:host {\n  --bg: light-dark(oklch(.975 .002 260), oklch(.17 .005 260));\n  --bg2: light-dark(oklch(1 0 0), oklch(.205 .005 260));\n  --bg3: light-dark(oklch(.955 .003 260), oklch(.25 .005 260));\n  --border: light-dark(oklch(.905 .004 260), oklch(.29 .006 260));\n  --border2: light-dark(oklch(.82 .005 260), oklch(.35 .006 260));\n  --text: light-dark(oklch(.21 .008 260), oklch(.95 .004 260));\n  --text2: light-dark(oklch(.47 .01 260), oklch(.75 .008 260));\n  --text3: light-dark(oklch(.54 .01 260), oklch(.6 .01 260));\n  --emerald: light-dark(#0d7f64, #34d399);\n  --emerald-hover: light-dark(#086d57, #2bc48a);\n  --amber: light-dark(#9a5b18, #fbbf24);\n  --rose: light-dark(#b4234f, #fb7185);\n  --on-accent: light-dark(#fff, oklch(.17 .005 260));\n  --shadow: 0 10px 28px light-dark(oklch(.2 .01 260 / .16), oklch(0 0 0 / .55)), 0 1px 3px light-dark(oklch(.2 .01 260 / .08), oklch(0 0 0 / .3));\n  --focus-ring: 0 0 0 3px color-mix(in oklab, var(--emerald) 35%, transparent);\n  --radius: 10px;\n  --radius-sm: 7px;\n  --spring: linear(0, 0.07, 0.208, 0.362, 0.501, 0.618, 0.715, 0.788, 0.846, 0.887, 0.918, 0.942, 0.958, 0.97, 0.979, 0.985, 0.989, 0.992, 0.995, 0.996, 1);\n  --spring-ms: 374ms;\n  --ease-out: cubic-bezier(.23, 1, .32, 1);\n  --sans: 'Outfit', 'Noto Sans SC', system-ui, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif;\n  --mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, 'SFMono-Regular', Menlo, monospace;\n\n  all: initial;\n  position: fixed;\n  z-index: 2147483000;\n  top: 16px;\n  left: auto;\n  color: var(--text);\n  font: 400 14px/1.5 var(--sans);\n  font-variant-numeric: tabular-nums;\n  -webkit-font-smoothing: antialiased;\n  text-align: left;\n  letter-spacing: normal;\n}\n:host([data-theme='light']) { color-scheme: light; }\n:host([data-theme='dark']) { color-scheme: dark; }\n\n*, *::before, *::after { box-sizing: border-box; }\n[hidden] { display: none !important; }\n::selection { background: color-mix(in oklab, var(--emerald) 28%, transparent); color: var(--text); }\np { margin: 0; }\nul { margin: 0; padding: 0; list-style: none; }\n.ico { flex: none; display: block; }\n\nbutton, select, input { font: inherit; color: inherit; margin: 0; }\nbutton { cursor: pointer; background: none; border: 0; padding: 0; }\nbutton:focus-visible, .value:focus-visible { outline: 2px solid var(--emerald); outline-offset: 2px; border-radius: var(--radius-sm); }\n\n/* ---------------------------------------------------------------- shell */\n.shell {\n  /* Narrowed in placeShell when the visible area is smaller (100vw counts the scrollbar). */\n  width: 388px;\n  display: flex;\n  flex-direction: column;\n  position: relative;\n}\n\n.capsule {\n  height: 60px;\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  padding: 0 8px 0 10px;\n  background: var(--bg2);\n  border: 1px solid var(--border);\n  border-radius: var(--radius);\n  box-shadow: var(--shadow);\n  cursor: grab;\n  touch-action: none;\n  user-select: none;\n  position: relative;\n  z-index: 1;\n}\n.capsule.dragging { cursor: grabbing; }\n\n.mark {\n  flex: none;\n  width: 26px;\n  height: 26px;\n  border-radius: 7px;\n  display: grid;\n  place-items: center;\n  background: var(--emerald);\n  color: var(--on-accent);\n  font: 600 15px/1 var(--sans);\n  letter-spacing: -.02em;\n}\n\n.face { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }\n.status { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--text2); white-space: nowrap; }\n.status > span:first-of-type { overflow: hidden; text-overflow: ellipsis; }\n.tick { flex: none; font-family: var(--mono); font-size: 11.5px; color: var(--text3); }\n.dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--text3); }\n.capsule[data-tone='wait'] .dot { background: var(--emerald); animation: pulse 1.6s var(--ease-out) infinite; }\n.capsule[data-tone='ok'] .dot { background: var(--emerald); }\n.capsule[data-tone='warn'] .dot { background: var(--amber); }\n.capsule[data-tone='error'] .dot { background: var(--rose); }\n.capsule[data-tone='warn'] .status > span:first-of-type { color: var(--amber); }\n.capsule[data-tone='error'] .status > span:first-of-type { color: var(--rose); }\n@keyframes pulse {\n  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--emerald) 55%, transparent); }\n  100% { box-shadow: 0 0 0 6px transparent; }\n}\n\n.value-slot { position: relative; height: 26px; min-width: 0; }\n.value-slot.rolling { overflow: hidden; }\n.value {\n  position: absolute;\n  inset: 0;\n  display: block;\n  width: 100%;\n  text-align: left;\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n  font: 500 15px/26px var(--sans);\n  color: var(--text);\n  cursor: pointer;\n  user-select: text;\n}\n.value.leaving { pointer-events: none; }\n.value[data-kind='code'] { font: 600 24px/26px var(--mono); letter-spacing: .14em; color: var(--emerald); }\n.value[data-kind='address'] { font: 500 13px/26px var(--mono); letter-spacing: -.02em; }\n.value[data-kind='domain'] { font: 500 16px/26px var(--sans); }\n.value[data-kind='muted'] { color: var(--text3); font-weight: 400; cursor: default; }\n\n/* The one primary of the capsule. */\n.cta {\n  flex: none;\n  height: 36px;\n  padding: 0 14px;\n  border-radius: var(--radius-sm);\n  background: var(--emerald);\n  color: var(--on-accent);\n  font: 600 13px/1 var(--sans);\n  white-space: nowrap;\n  position: relative;\n  transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out);\n}\n.cta:hover { background: var(--emerald-hover); }\n.cta.quiet { background: var(--bg3); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }\n.cta.quiet:hover { background: color-mix(in oklab, var(--text) 8%, var(--bg3)); }\n.cta[data-loading], .cta:disabled { cursor: progress; }\n\n[data-loading] { color: transparent !important; }\n[data-loading]::after {\n  content: '';\n  position: absolute;\n  inset: 0;\n  margin: auto;\n  width: 14px;\n  height: 14px;\n  border-radius: 50%;\n  border: 2px solid;\n  border-color: var(--on-accent) var(--on-accent) transparent transparent;\n  animation: spin .7s linear infinite;\n}\n.btn[data-loading]::after { border-color: var(--text2) var(--text2) transparent transparent; }\n.btn.primary[data-loading]::after { border-color: var(--on-accent) var(--on-accent) transparent transparent; }\n@keyframes spin { to { transform: rotate(360deg); } }\n\n.icon {\n  flex: none;\n  width: 30px;\n  height: 30px;\n  display: grid;\n  place-items: center;\n  border-radius: var(--radius-sm);\n  color: var(--text2);\n  transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out);\n}\n.icon:hover { background: var(--bg3); color: var(--text); }\n.icon.sm { width: 26px; height: 26px; }\n[data-action='drawer'] .ico { transition: transform var(--spring-ms) var(--spring); }\n[data-action='drawer'][aria-expanded='true'] .ico { transform: rotate(180deg); }\n\n/* ---------------------------------------------------------------- drawer\n   grid-template-rows 0fr ⇄ 1fr: one transition, so closing is the opening\n   played backwards, and nothing waits on an end event. */\n.drawer {\n  display: grid;\n  grid-template-rows: 0fr;\n  margin-top: 0;\n  opacity: 0;\n  visibility: hidden;\n  transition:\n    grid-template-rows var(--spring-ms) var(--spring),\n    margin-top var(--spring-ms) var(--spring),\n    opacity 180ms var(--ease-out),\n    visibility 0s linear var(--spring-ms);\n}\n.drawer[data-open='true'] {\n  grid-template-rows: 1fr;\n  margin-top: 6px;\n  opacity: 1;\n  visibility: visible;\n  transition:\n    grid-template-rows var(--spring-ms) var(--spring),\n    margin-top var(--spring-ms) var(--spring),\n    opacity 180ms var(--ease-out),\n    visibility 0s linear 0s;\n}\n.drawer-clip { min-height: 0; overflow: hidden; }\n.drawer-body {\n  background: var(--bg2);\n  border: 1px solid var(--border);\n  border-radius: var(--radius);\n  box-shadow: var(--shadow);\n  margin-bottom: 14px;\n  max-height: calc(100vh - 110px);\n  max-height: calc(100dvh - 110px);\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  scrollbar-width: thin;\n  scrollbar-color: var(--border2) transparent;\n}\n\n.pane { display: flex; flex-direction: column; }\n.pane > * { padding-left: 14px; padding-right: 14px; }\n\n.line { display: flex; align-items: center; gap: 10px; min-height: 44px; border-bottom: 1px solid var(--border); }\n.line.head { min-height: 40px; }\n.line.edit { gap: 8px; padding-top: 8px; padding-bottom: 8px; }\n.key { flex: none; width: 44px; font-size: 12px; color: var(--text2); }\n/* English labels (Language, Provider, Shortcut) are longer than two characters. */\n:host([lang='en']) .key { width: auto; min-width: 60px; }\n.val { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }\n.val.missing { color: var(--amber); }\n.mono { font-family: var(--mono); font-size: 13px; letter-spacing: -.01em; }\n.muted { color: var(--text3); }\n.title { font-weight: 600; font-size: 14px; flex: 1; }\n.time { margin-left: auto; font: 12px var(--mono); color: var(--text3); }\n\n.block { padding-top: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }\n.block > .line { border-bottom: 0; min-height: 28px; }\n.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.row.end { justify-content: flex-end; }\n.stack { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding-top: 8px; padding-bottom: 10px; }\n\nselect, input {\n  height: 32px;\n  min-width: 0;\n  padding: 0 10px;\n  background: var(--bg2);\n  border: 1px solid var(--border);\n  border-radius: var(--radius-sm);\n  font-size: 13px;\n  outline: none;\n  transition: border-color 180ms var(--ease-out), box-shadow 180ms var(--ease-out);\n}\nselect:hover, input:hover { border-color: var(--border2); }\nselect:focus-visible, input:focus-visible { border-color: var(--emerald); box-shadow: var(--focus-ring); }\n.line select { flex: 1; }\n.line.edit input { flex: 1; }\ninput::placeholder { color: var(--text3); }\n\n.btn {\n  height: 32px;\n  padding: 0 12px;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 6px;\n  border-radius: var(--radius-sm);\n  background: var(--bg3);\n  border: 1px solid var(--border);\n  font: 500 13px/1 var(--sans);\n  white-space: nowrap;\n  position: relative;\n  transition: background-color 180ms var(--ease-out), border-color 180ms var(--ease-out);\n}\n.btn:hover { border-color: var(--border2); background: color-mix(in oklab, var(--text) 5%, var(--bg3)); }\n.btn.primary { background: var(--emerald); border-color: var(--emerald); color: var(--on-accent); }\n.btn.primary:hover { background: var(--emerald-hover); border-color: var(--emerald-hover); }\n.btn.danger { background: transparent; border-color: var(--rose); color: var(--rose); }\n.btn.danger:hover { background: color-mix(in oklab, var(--rose) 12%, transparent); }\n.btn.grow { flex: 1; }\n.btn:disabled { opacity: .5; cursor: not-allowed; }\n\n.link {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  height: 28px;\n  padding: 0 4px;\n  margin-left: -4px;\n  border-radius: 5px;\n  font-size: 13px;\n  color: var(--text2);\n}\n.link:hover { color: var(--text); }\n.row .link:last-child:not(:first-child) { margin-left: auto; }\n\n.note { font-size: 12px; color: var(--text2); padding-top: 8px; padding-bottom: 8px; }\n.note.warn { color: var(--amber); }\n.note.banner { order: 0; margin: 10px 14px 2px; padding: 8px 10px; border-radius: var(--radius-sm); font-size: 12.5px; color: var(--rose); background: color-mix(in oklab, var(--rose) 10%, var(--bg2)); }\n.note.banner[data-tone='warn'] { color: var(--amber); background: color-mix(in oklab, var(--amber) 10%, var(--bg2)); }\n.note.error { color: var(--rose); background: color-mix(in oklab, var(--rose) 10%, var(--bg2)); border-radius: var(--radius-sm); margin: 4px 14px; padding: 8px 10px; }\n.lead { font-size: 13px; color: var(--text2); padding-top: 14px; padding-bottom: 6px; }\n.field { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; padding-bottom: 4px; }\n.field > span { font-size: 12px; font-weight: 500; color: var(--text2); }\n.pane[data-pane='connect'] .row.end { padding-top: 10px; padding-bottom: 14px; }\n\n.confirm { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: var(--radius-sm); background: color-mix(in oklab, var(--rose) 8%, var(--bg2)); }\n.confirm p { font-size: 13px; }\n\n.subject { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }\n.from { font-size: 12px; color: var(--text2); overflow-wrap: anywhere; margin-top: -6px; }\n.codes { display: flex; flex-direction: column; gap: 6px; }\n.codes li { display: grid; grid-template-columns: 1fr auto; grid-template-areas: 'code acts' 'ctx acts'; align-items: center; column-gap: 10px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg3); }\n.codes .code { grid-area: code; font: 600 18px/1.3 var(--mono); letter-spacing: .1em; color: var(--emerald); overflow-wrap: anywhere; user-select: text; }\n.codes .context { grid-area: ctx; font-size: 12px; color: var(--text2); overflow-wrap: anywhere; }\n.codes .acts { grid-area: acts; display: flex; gap: 6px; }\n.codes .btn { height: 28px; padding: 0 10px; background: var(--bg2); }\n.linkrow { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg3); }\n.linkrow .val { font-weight: 500; }\n.linkrow .btn { height: 28px; padding: 0 10px; background: var(--bg2); }\n.body {\n  margin: 0;\n  max-height: 200px;\n  overflow: auto;\n  padding: 10px;\n  border-radius: var(--radius-sm);\n  background: var(--bg);\n  font: 12px/1.6 var(--mono);\n  color: var(--text2);\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n  user-select: text;\n}\n\n.finish { gap: 6px; }\n.finish .btn { height: 36px; }\n.finish-links { display: flex; align-items: center; justify-content: space-evenly; }\n.finish .link { position: relative; margin: 0; padding: 0 2px; font-size: 12px; justify-content: center; flex: 1 1 auto; }\n.finish .link + .link::before { content: ''; position: absolute; left: 0; height: 12px; border-left: 1px solid var(--border2); }\n.finish .link:hover { color: var(--emerald); }\n.finish [data-action='fail']:hover { color: var(--rose); }\n.finish .confirm { overflow-wrap: anywhere; }\n\n.foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; font-size: 12px; color: var(--text3); }\n.conn-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.foot .conn-pick { flex: 1; height: 28px; font-size: 12px; max-width: 280px; }\n\n.conns { display: flex; flex-direction: column; padding-bottom: 6px; border-bottom: 1px solid var(--border); }\n.conns .line { border-bottom: 0; }\n.conns .line .link { margin-left: auto; }\n.conn-list { display: flex; flex-direction: column; gap: 4px; }\n.conn-list li { display: flex; align-items: center; gap: 4px; border-radius: var(--radius-sm); padding-right: 4px; }\n.conn-list li.active { background: var(--bg3); }\n.conn-pick-row { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; padding: 8px 10px; border-radius: var(--radius-sm); text-align: left; }\n.conn-pick-row:hover { background: color-mix(in oklab, var(--text) 4%, transparent); }\n.conn-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.conn-list li.active .conn-name::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 7px 2px 0; border-radius: 50%; background: var(--emerald); }\n.conn-host { min-width: 0; font: 12px var(--mono); color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.btn.sm { height: 26px; padding: 0 8px; font-size: 12px; }\n\n.seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--radius-sm); background: var(--bg3); border: 1px solid var(--border); }\n.seg button { height: 26px; padding: 0 10px; border-radius: 5px; font-size: 12px; color: var(--text2); transition: background-color 180ms var(--ease-out), color 180ms var(--ease-out); }\n.seg button[aria-checked='true'] { background: var(--bg2); color: var(--text); box-shadow: 0 1px 2px light-dark(oklch(.2 .01 260 / .12), oklch(0 0 0 / .4)); }\n\n.domain .modes { display: flex; }\n.domain .modes button { flex: 1 1 auto; padding: 0 4px; }\n.domain .modes button[aria-pressed='true'] { background: var(--bg2); color: var(--emerald); font-weight: 600; box-shadow: 0 1px 3px #0002; }\n.domain-row { display: flex; align-items: center; gap: 8px; min-height: 22px; color: var(--text2); font-size: 12px; }\n.domain-row input { height: 28px; color: var(--text); }\n.domain-row .mono { margin-left: auto; font-size: 12px; overflow-wrap: anywhere; text-align: right; }\n.domain-row [data-ref='domain-label'] { flex: 1; font-family: var(--mono); }\n.domain-row [data-ref='domain-parent'] { flex: 1; min-width: 0; }\n.domain-row [data-ref='domain-limit'] { margin-left: auto; width: 76px; text-align: center; padding: 0 5px; }\n.domain-row [type='range'] { flex: 1; padding: 0; border: 0; accent-color: var(--emerald); cursor: pointer; }\n.domain-row output { min-width: 33px; text-align: right; font-weight: 600; color: var(--emerald); }\n.domain-row > span:first-child { flex: none; }\n\n/* ---------------------------------------------------------------- feedback\n   Feedback borrows the status line; .sr only carries it to screen readers. */\n.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }\n.capsule[data-flash] .status > span:first-of-type { color: var(--emerald); }\n.capsule[data-flash] .dot { background: var(--emerald); animation: none; }\n\n/* Live run: the message leads, meta rows sink to the bottom and get quieter. */\n.pane[data-pane='main'][data-live='true'] > .res { order: 1; }\n.pane[data-pane='main'][data-live='true'] > .addr { order: 2; }\n.pane[data-pane='main'][data-live='true'] > .finish { order: 3; }\n.pane[data-pane='main'][data-live='true'] > .meta { order: 4; min-height: 36px; }\n.pane[data-pane='main'][data-live='true'] > .meta .val { font-size: 13px; color: var(--text2); }\n.pane[data-pane='main'][data-live='true'] > .foot { order: 5; }\n\n\n/* ---------------------------------------------------------------- edge tab */\n.tab {\n  width: 44px;\n  height: 44px;\n  display: grid;\n  place-items: center;\n  background: var(--bg2);\n  border: 1px solid var(--border);\n  box-shadow: var(--shadow);\n  border-radius: var(--radius);\n  cursor: grab;\n  touch-action: none;\n  transition: transform var(--spring-ms) var(--spring);\n}\n.tab { position: relative; }\n.tab .mark { width: 22px; height: 22px; font-size: 13px; border-radius: 6px; }\n/* New mail while tucked away: a badge, never a popup or a focus grab. */\n.tab::after {\n  content: '';\n  position: absolute;\n  top: 5px;\n  left: 5px;\n  width: 9px;\n  height: 9px;\n  border-radius: 50%;\n  background: var(--amber);\n  box-shadow: 0 0 0 2px var(--bg2);\n  opacity: 0;\n  transform: scale(.4);\n  transition: opacity 180ms var(--ease-out), transform var(--spring-ms) var(--spring);\n}\n.tab.unseen::after { opacity: 1; transform: none; }\n:host([data-dock='left']) .tab::after { left: auto; right: 5px; }\n.tab.dragging { cursor: grabbing; transition: none; }\n/* The padding is the part tucked past the edge (TAB_TUCK in panel.ts); it is\n   wider than the 10px hover slide so the tab never comes loose from the edge. */\n:host([data-dock='right']) .tab { border-radius: var(--radius) 0 0 var(--radius); border-right: 0; padding-right: 16px; }\n:host([data-dock='left']) .tab { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; padding-left: 16px; }\n:host([data-dock='right']) .tab:is(:hover, :focus-visible) { transform: translateX(-10px); }\n:host([data-dock='left']) .tab:is(:hover, :focus-visible) { transform: translateX(10px); }\n\n/* ---------------------------------------------------------------- fill ring */\n.ring {\n  position: fixed;\n  border-radius: 9px;\n  box-shadow: 0 0 0 2px var(--emerald), 0 0 0 6px color-mix(in oklab, var(--emerald) 22%, transparent);\n  pointer-events: none;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  *, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; animation: none !important; }\n}\n";
 
   // userscript/src/icons.ts
   var PATHS = {
@@ -2067,6 +2148,33 @@
           <select data-ref="provider" data-i18n-aria="drawer.providerSelect"></select>
         </div>
 
+        <div class="block domain" data-ref="domain" hidden>
+          <label class="domain-row parent-row">
+            <span data-i18n="domain.parent"></span>
+            <select data-ref="domain-parent" data-i18n-aria="domain.parentSelect"></select>
+          </label>
+          <div class="seg modes" role="group" data-i18n-aria="domain.mode">
+            ${["none", "dictionary", "random", "mixed", "custom"].map((mode) => `<button type="button" data-action="domain" data-mode="${mode}" data-i18n="domain.${mode}"></button>`).join("")}
+          </div>
+          <label class="domain-row" data-ref="label-row" hidden>
+            <span data-i18n="domain.label"></span>
+            <input data-ref="domain-label" type="text" autocomplete="off" spellcheck="false" maxlength="63" placeholder="team-a">
+          </label>
+          <label class="domain-row" data-ref="percent-row" hidden>
+            <span data-i18n="domain.percent"></span>
+            <input type="range" min="0" max="100" data-ref="domain-percent">
+            <output data-ref="percent-value"></output>
+          </label>
+          <div class="domain-row" data-ref="sample-row">
+            <span data-i18n="domain.sample"></span><span class="mono" data-ref="domain-sample"></span>
+          </div>
+          <label class="domain-row" data-ref="limit-row" hidden>
+            <span data-i18n="domain.limit"></span>
+            <input data-ref="domain-limit" type="text" inputmode="numeric" autocomplete="off" data-i18n-placeholder="domain.unlimited">
+            <span data-i18n="domain.times"></span>
+          </label>
+        </div>
+
         <div class="block addr" data-ref="address-block">
           <div class="line">
             <span class="key" data-i18n="drawer.address"></span>
@@ -2109,13 +2217,21 @@
         </div>
 
         <div class="block finish" data-ref="finish">
-          <div class="row">
+          <div class="row" data-ref="finish-row">
             <button class="btn primary grow" type="button" data-action="finish" data-ref="finish-btn" data-i18n="drawer.finish"></button>
             <button class="btn" type="button" data-action="end" data-ref="end-btn" data-i18n="drawer.end"></button>
           </div>
-          <div class="finish-links">
-            <button class="link" type="button" data-action="report-only" data-ref="report-only" data-i18n="drawer.reportOnly"></button>
-            <button class="link" type="button" data-action="discard-end" data-ref="discard-end" data-i18n="drawer.discardEnd"></button>
+          <div class="finish-links" data-ref="finish-links">
+            <button class="link" type="button" data-action="report-only" data-i18n="drawer.reportOnly" data-i18n-title="drawer.reportKeep" data-i18n-aria="drawer.reportKeep"></button>
+            <button class="link" type="button" data-action="fail" data-i18n="drawer.fail"></button>
+            <button class="link" type="button" data-action="discard-end" data-i18n="drawer.discardEnd"></button>
+          </div>
+          <div class="confirm" data-ref="fail-confirm" hidden>
+            <p data-ref="fail-warning"></p>
+            <div class="row end">
+              <button class="btn" type="button" data-action="cancel-fail" data-i18n="drawer.cancel"></button>
+              <button class="btn danger" type="button" data-action="confirm-fail" data-i18n="drawer.failEnd"></button>
+            </div>
           </div>
         </div>
 
@@ -2275,6 +2391,11 @@
     const keyInput = ref("key");
     const serviceInput = ref("service-input");
     const providerSelect = ref("provider");
+    const domainSelect = ref("domain-parent");
+    const domainLabel = ref("domain-label");
+    const domainPercent = ref("domain-percent");
+    const domainLimit = ref("domain-limit");
+    let confirmingFailure = false;
     const labelInput = ref("label");
     const connPick = ref("conn-pick");
     let armedDelete = null;
@@ -2299,9 +2420,11 @@
       }
       drawerToggle.setAttribute("aria-label", drawer.dataset.open === "true" ? t("ui.collapse") : t("ui.expand"));
       lastProviderSignature = "";
+      lastParentDomainSignature = "";
       delete connPick.dataset.signature;
     }
     let lastProviderSignature = "";
+    let lastParentDomainSignature = "";
     let flashTimer = null;
     let presence = "hidden";
     let presenceToken = 0;
@@ -2547,6 +2670,44 @@
         text.textContent = expiry ? `${name} · ${expiry}` : name;
       }
     }
+    function renderDomain(next) {
+      const choice = next.domainMail;
+      ref("domain").hidden = !next.plan.providerEditable || !choice;
+      if (!choice || !next.plan.providerEditable) return;
+      const parentDomains = [...next.parentDomains];
+      if (choice.domain && !parentDomains.includes(choice.domain)) parentDomains.unshift(choice.domain);
+      const parentSignature = parentDomains.join("|");
+      if (parentSignature !== lastParentDomainSignature) {
+        lastParentDomainSignature = parentSignature;
+        domainSelect.replaceChildren();
+        const auto = document.createElement("option");
+        auto.value = "";
+        auto.textContent = t("domain.parentAuto");
+        domainSelect.appendChild(auto);
+        for (const domain of parentDomains) {
+          const option = document.createElement("option");
+          option.value = domain;
+          option.textContent = domain;
+          domainSelect.appendChild(option);
+        }
+      }
+      domainSelect.value = choice.domain ?? "";
+      const { mode, percent = 50, label = "", maxUses = "1" } = choice;
+      for (const button of shadow.querySelectorAll("[data-mode]")) {
+        button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+      }
+      ref("label-row").hidden = mode !== "custom";
+      ref("percent-row").hidden = mode !== "mixed";
+      ref("limit-row").hidden = mode === "none";
+      ref("sample-row").hidden = mode === "mixed";
+      if (shadow.activeElement !== domainLabel) domainLabel.value = label;
+      if (shadow.activeElement !== domainLimit) domainLimit.value = maxUses;
+      domainPercent.value = String(percent);
+      ref("percent-value").textContent = `${percent}%`;
+      const child = mode === "custom" ? label.trim().toLowerCase() || "team-a" : mode === "random" ? "r4j8m2kt" : "studio";
+      const parent = choice.domain || parentDomains[0] || "example.com";
+      ref("domain-sample").textContent = `alex@${mode === "none" ? "" : child + "."}${parent}`;
+    }
     function renderResult(next) {
       const block = ref("result-block");
       const result = next.result;
@@ -2621,6 +2782,7 @@
       $('[data-action="edit-service"]').hidden = !next.plan.providerEditable;
       if (!next.service && next.plan.providerEditable) ref("service-edit").hidden = false;
       renderProviders(next);
+      renderDomain(next);
       ref("address-block").hidden = !next.plan.showAddress || !next.address;
       ref("address").textContent = next.address ?? "";
       ref("address").classList.toggle("muted", !next.plan.addressFill);
@@ -2633,8 +2795,11 @@
       const finish = ref("finish");
       finish.hidden = next.plan.finish === "none";
       ref("finish-btn").hidden = next.plan.finish !== "full";
-      ref("report-only").hidden = next.plan.finish !== "full";
-      ref("discard-end").hidden = next.plan.finish !== "full";
+      if (next.plan.finish !== "full" || next.confirmReplace || next.drawer !== "main") confirmingFailure = false;
+      ref("finish-row").hidden = confirmingFailure;
+      ref("finish-links").hidden = confirmingFailure || next.plan.finish !== "full";
+      ref("fail-confirm").hidden = !confirmingFailure;
+      ref("fail-warning").textContent = t("drawer.failWarning", { service: next.service ?? "" });
       ref("end-btn").classList.toggle("primary", next.plan.finish === "end-only");
       ref("end-btn").classList.toggle("grow", next.plan.finish === "end-only");
       const many = next.connections.length > 1;
@@ -2763,6 +2928,7 @@
       cta.disabled = primary.busy;
     }
     function render(next) {
+      if (view?.address !== next.address || next.drawer !== "main" || next.presence !== "capsule") confirmingFailure = false;
       view = next;
       host.dataset.theme = next.theme;
       host.style.colorScheme = next.theme === "system" ? "light dark" : next.theme;
@@ -2883,6 +3049,13 @@
         case "save-service":
           saveService();
           return;
+        case "domain": {
+          if (!view.domainMail) return;
+          const mode = button.dataset.mode;
+          callbacks.selectDomain({ ...view.domainMail, mode });
+          if (mode === "custom") domainLabel.focus();
+          return;
+        }
         case "fill-address":
           if (view.address) callbacks.fill("email", view.address);
           return;
@@ -2925,6 +3098,15 @@
         case "report-only":
           callbacks.reportOnly();
           return;
+        case "fail":
+        case "cancel-fail":
+          confirmingFailure = button.dataset.action === "fail";
+          render(view);
+          $(confirmingFailure ? '[data-action="cancel-fail"]' : '[data-action="fail"]').focus();
+          return;
+        case "confirm-fail":
+          if (confirmingFailure && view.plan.finish === "full") callbacks.failAndClose();
+          return;
         case "discard-end":
           callbacks.discardAndClose();
           return;
@@ -2956,8 +3138,18 @@
       ref("service-edit").hidden = true;
       callbacks.saveService(value);
     }
+    const onDomainInput = (event) => {
+      const choice = view?.domainMail;
+      if (!choice) return;
+      if (event.target === domainPercent) callbacks.selectDomain({ ...choice, percent: domainPercent.valueAsNumber });
+      if (event.target === domainLabel) callbacks.selectDomain({ ...choice, label: domainLabel.value });
+      if (event.target === domainLimit) callbacks.selectDomain({ ...choice, maxUses: domainLimit.value.trim() });
+    };
     const onChange = (event) => {
       if (event.target === providerSelect) callbacks.selectProvider(providerSelect.value === "auto" ? null : providerSelect.value);
+      if (event.target === domainSelect && view?.domainMail) {
+        callbacks.selectDomain({ ...view.domainMail, domain: domainSelect.value || void 0 });
+      }
       if (event.target === connPick) callbacks.switchConnection(connPick.value);
     };
     const onKeyDown = (event) => {
@@ -2981,6 +3173,7 @@
     relabel();
     shadow.addEventListener("click", onClick);
     shadow.addEventListener("change", onChange);
+    shadow.addEventListener("input", onDomainInput);
     shadow.addEventListener("keydown", onKeyDown);
     enableDrag(capsuleNode, "shell");
     enableDrag(tab, "tab");
@@ -2995,6 +3188,7 @@
         clearInterval(ticker);
         shadow.removeEventListener("click", onClick);
         shadow.removeEventListener("change", onChange);
+        shadow.removeEventListener("input", onDomainInput);
         shadow.removeEventListener("keydown", onKeyDown);
         if (flashTimer) clearTimeout(flashTimer);
         host.remove();
@@ -3133,6 +3327,7 @@
       hiddenForVisit: [],
       hiddenSites: [],
       lastProvider: {},
+      domainMail: {},
       panelPositions: {},
       fabPositions: {},
       shortcut: "Alt+Shift+M"
@@ -3151,6 +3346,7 @@
       hiddenForVisit: [...stored.hiddenForVisit ?? []],
       hiddenSites: [...stored.hiddenSites ?? []],
       lastProvider: { ...stored.lastProvider ?? {} },
+      domainMail: { ...stored.domainMail ?? {} },
       panelPositions: validPositions(stored.panelPositions),
       fabPositions: validPositions(stored.fabPositions)
     };
@@ -3352,7 +3548,7 @@ ${apiKey}`)}`;
         ...request.provider ? { nextProvider: request.provider } : {}
       });
       try {
-        const created = await this.client.createInbox({ service, provider: request.provider });
+        const created = await this.client.createInbox({ ...request, service });
         this.assertCurrent(generation);
         await this.patch({
           phase: "polling",
@@ -3388,12 +3584,20 @@ ${apiKey}`)}`;
     async reportOutcome(outcome) {
       const inbox = this.current.inbox;
       if (!inbox) throw new Error(t("err.noInbox"));
-      if (this.busy === "report") return { ok: this.current.reported, action: "in_flight" };
+      if (this.busy) return { ok: false, action: "in_flight" };
       if (this.current.reported || this.current.phase === "report-unknown") {
         return { ok: this.current.reported, action: "already_reported" };
       }
+      this.busy = "report";
+      try {
+        return await this.sendReport(inbox, outcome);
+      } finally {
+        this.busy = null;
+      }
+    }
+    async sendReport(inbox, outcome) {
       const persisted = await this.store.load();
-      if (persisted?.reported || persisted?.phase === "report-unknown") {
+      if (persisted?.phase === "reporting" || persisted?.reported || persisted?.phase === "report-unknown") {
         this.current = {
           ...this.current,
           reported: persisted.reported,
@@ -3403,11 +3607,12 @@ ${apiKey}`)}`;
         return { ok: persisted.reported, action: "already_reported" };
       }
       const generation = ++this.generation;
-      this.busy = "report";
       const previousPhase = this.current.phase;
       await this.patch({ phase: "reporting", requestStartedAt: this.now() });
       try {
-        const result = outcome === "discard" ? await this.client.reportDiscard(inbox.id, inbox.service) : await this.client.reportSuccess(inbox.id, inbox.service);
+        const method = { success: "reportSuccess", fail: "reportFailure", discard: "reportDiscard" };
+        const result = await this.client[method[outcome]](inbox.id, inbox.service);
+        if (!result.ok) throw new ApiError("protocol", t("note.reportUnknown"));
         this.assertCurrent(generation);
         await this.patch({ phase: "reported", reported: true, reportedAt: this.now(), requestStartedAt: null });
         return result;
@@ -3418,8 +3623,6 @@ ${apiKey}`)}`;
           requestStartedAt: isUnknownOutcome(error) ? this.current.requestStartedAt : null
         });
         throw error;
-      } finally {
-        this.busy = null;
       }
     }
     async reportSuccess() {
@@ -3456,7 +3659,7 @@ ${apiKey}`)}`;
     /** Report, and only then close. A failed report never falls through to close. */
     async finishSuccessfully() {
       if (this.busy) return { reported: this.current.reported, closed: this.current.phase === "closed" };
-      await this.reportSuccess();
+      if (!(await this.reportSuccess()).ok) return { reported: false, closed: false };
       await this.closeInbox();
       return { reported: true, closed: true };
     }
@@ -3759,6 +3962,7 @@ ${apiKey}`)}`;
       mode: connection ? "ready" : "connect",
       connect: null,
       providers: [],
+      parentDomains: [],
       provider: connection ? settings.lastProvider[identityId(connection.baseUrl, connection.apiKey)] ?? null : null,
       waiting: false,
       waitingSince: null,
@@ -3779,6 +3983,8 @@ ${apiKey}`)}`;
     };
     const siteKey = () => pageService() ?? session?.state.inbox?.service ?? "unknown";
     const persistSettings = () => saveSettings(store, settings);
+    const domainChoice = () => settings.domainMail[ownerId() ?? ""] ?? { mode: "none" };
+    const supportsChildren = () => ui.providers.some((p) => p.name === "imap" && p.features.subdomains);
     function render() {
       if (!panel) return;
       const state = session?.state ?? null;
@@ -3813,6 +4019,8 @@ ${apiKey}`)}`;
         foreignService: live && inbox && nextService !== inbox.service ? inbox.service : null,
         providers: ui.providers,
         provider: ui.provider,
+        parentDomains: ui.parentDomains,
+        domainMail: ui.provider === "imap" && supportsChildren() ? domainChoice() : null,
         inboxProvider: inbox?.provider ?? null,
         expiresAt: inbox?.expiresAt ?? null,
         address: inbox?.address ?? null,
@@ -3949,7 +4157,20 @@ ${apiKey}`)}`;
       const api = ensureClient();
       if (!api) return;
       try {
-        ui.providers = await api.listProviders();
+        const providers = await api.listProviders();
+        if (api !== client) return;
+        ui.providers = providers;
+        ui.parentDomains = [];
+        const imap = providers.find((provider) => provider.name === "imap" && provider.features.subdomains);
+        if (imap) {
+          try {
+            const domains = await api.listProviderDomains("imap");
+            if (api !== client) return;
+            ui.parentDomains = domains.domains;
+          } catch {
+            ui.parentDomains = [];
+          }
+        }
         const remembered = ui.provider && ui.providers.find((provider) => provider.name === ui.provider);
         if (ui.provider && (!remembered || !remembered.enabled || !remembered.features.pollInbox)) ui.provider = null;
       } catch (error) {
@@ -4025,8 +4246,10 @@ ${apiKey}`)}`;
     function leaveIdentity() {
       stopPolling();
       session = null;
+      ui.pending = null;
       client = null;
       ui.providers = [];
+      ui.parentDomains = [];
       ui.addressUsed = false;
       ui.bodies.clear();
       ui.bodyVisible = false;
@@ -4120,7 +4343,15 @@ ${apiKey}`)}`;
       getting = true;
       setNotice(null);
       ui.confirmReplace = false;
-      const creating = active.createInbox({ service, provider: ui.provider });
+      const domainMail = ui.provider === "imap" ? domainChoice() : void 0;
+      if (domainMail && domainMail.mode !== "none" && !supportsChildren()) {
+        getting = false;
+        setNotice(t("note.createFailed"), "error", t("domain.unsupported"));
+        ui.drawer = "main";
+        render();
+        return;
+      }
+      const creating = active.createInbox({ service, provider: ui.provider, domainMail });
       render();
       try {
         await creating;
@@ -4130,7 +4361,8 @@ ${apiKey}`)}`;
         startPolling(Date.now());
       } catch (error) {
         if (isUnknownOutcome2(error)) setNotice(t("note.createUnknown"), "error", t("note.createUnknownAfter", { error: describeError(error) }));
-        else setNotice(t("note.createFailed"), "error", describeError(error));
+        else setNotice(t("note.createFailed"), "error", domainMail && domainMail.mode !== "none" && error instanceof ApiError && error.status === 409 ? t("domain.unavailable") : describeError(error));
+        ui.drawer = "main";
       } finally {
         getting = false;
         render();
@@ -4138,22 +4370,32 @@ ${apiKey}`)}`;
     }
     async function reportAndClose(outcome = "success") {
       const active = session;
-      if (!active?.state.inbox) return false;
+      if (!active?.state.inbox || ui.pending) return false;
       setNotice(null);
       if (!active.state.reported) {
         ui.pending = "reporting";
-        const reporting = outcome === "discard" ? active.reportDiscard() : active.reportSuccess();
+        const resume = ui.waiting;
+        stopPolling();
+        const reporting = active.reportOutcome(outcome);
         render();
         try {
-          await reporting;
+          const result = await reporting;
+          if (active !== session) return false;
+          if (!result.ok || result.action === "already_reported") {
+            ui.pending = null;
+            render();
+            return false;
+          }
         } catch (error) {
+          if (active !== session) return false;
           ui.pending = null;
+          if (resume && active.state.phase === "polling") startPolling();
           if (isUnknownOutcome2(error)) setNotice(t("note.reportUnknown"), "error", t("note.reportUnknownAfter", { error: describeError(error) }));
           else setNotice(t("note.reportFailed"), "error", t("note.reportFailedAfter", { error: describeError(error) }));
           render();
           return false;
         } finally {
-          ui.pending = null;
+          if (active === session) ui.pending = null;
         }
       }
       return await endUse();
@@ -4366,6 +4608,9 @@ ${apiKey}`)}`;
         discardAndClose: () => {
           void reportAndClose("discard");
         },
+        failAndClose: () => {
+          void reportAndClose("fail");
+        },
         discardAndReplace: () => {
           void discardAndReplace();
         },
@@ -4397,7 +4642,16 @@ ${apiKey}`)}`;
           panel?.flash(t("fb.serviceSet", { service: resolved.service }));
           render();
         },
+        selectDomain: (choice) => {
+          const owner = ownerId();
+          if (!owner || ui.provider !== "imap") return;
+          settings.domainMail[owner] = choice;
+          void persistSettings();
+          setNotice(null);
+          render();
+        },
         selectProvider: (provider) => {
+          setNotice(null);
           ui.provider = provider;
           session?.selectProvider(provider);
           const owner = ownerId();
