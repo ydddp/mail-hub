@@ -194,7 +194,17 @@ try {
         <div class="form-row">
           <div class="form-group"><label data-i18n="inbox.for">目标服务</label><input id="i-inbox-for" placeholder="twitter.com"></div>
           <div class="form-group"><label data-i18n="common.provider">渠道</label><select id="i-inbox-provider"><option value="" data-i18n="inbox.auto">自动调度</option></select></div>
-          <div class="form-group"><label data-i18n="common.domain">域名</label><input id="i-inbox-domain" placeholder="Auto" data-i18n-ph="inbox.auto"></div>
+          <div class="form-group"><label data-i18n="inbox.parent_domain">父域名</label><input id="i-inbox-domain" placeholder="Auto" data-i18n-ph="inbox.auto"></div>
+          <div class="form-group"><label data-i18n="inbox.domain_mode">域名方式</label><select id="i-inbox-subdomain-mode" data-on-change="syncInboxSubdomain" data-args='["i-"]'>
+            <option value="none" data-i18n="inbox.domain_none">根域</option>
+            <option value="dictionary" data-i18n="inbox.domain_dictionary">词典</option>
+            <option value="random" data-i18n="inbox.domain_random">随机</option>
+            <option value="mixed" data-i18n="inbox.domain_mixed">混合</option>
+            <option value="custom" data-i18n="inbox.domain_custom">指定</option>
+          </select></div>
+          <div class="form-group" id="i-inbox-subdomain-ratio-group" hidden><label data-i18n="inbox.domain_ratio">词典子域占比 (%)</label><input id="i-inbox-subdomain-ratio" type="number" min="0" max="100" step="1" value="50"></div>
+          <div class="form-group" id="i-inbox-subdomain-label-group" hidden><label data-i18n="inbox.domain_label">指定子域名</label><input id="i-inbox-subdomain-label" placeholder="team-a" maxlength="63"></div>
+          <div class="form-group" id="i-inbox-subdomain-max-uses-group" hidden><label data-i18n="inbox.domain_limit">单个子域最多使用</label><input id="i-inbox-subdomain-max-uses" value="1" placeholder="1" data-i18n-ph="inbox.domain_limit_ph" inputmode="numeric"></div>
           <div class="form-group"><label data-i18n="inbox.duration">时长 (分钟)</label><input id="i-inbox-duration" type="number" placeholder="10"></div>
           <div class="form-group auto-width"><label data-i18n="inbox.alias">别名</label><label id="i-inbox-alias-label" title="仅 Outlook 支持：发放 账号+随机标签@domain，可让同一账号在同一服务上多次注册。部分网站会拒绝含 + 的地址" data-i18n-title="inbox.alias_hint" class="check-label check-field"><input type="checkbox" id="i-inbox-alias"> <span data-i18n="inbox.alias_use">使用别名</span></label></div>
           <div class="form-group auto-width"><label>&nbsp;</label><button class="btn btn-primary" data-on-click="createInbox" data-args='["i-"]'data-i18n="common.create">创建</button></div>
@@ -572,10 +582,29 @@ try {
               <button class="card-tab" role="tab" data-tab="setup" data-on-click="selectConfigTab" data-args='["imap-config","setup"]'><span class="card-tab-label" data-i18n="ws.title">接入 Worker</span></button>
               <button class="card-tab" role="tab" data-tab="worker" data-on-click="selectConfigTab" data-args='["imap-config","worker"]'><span class="card-tab-label" data-i18n="ws.bulk">批量导入域名</span></button>
               <button class="card-tab" role="tab" data-tab="add" data-on-click="selectConfigTab" data-args='["imap-config","add"]'><span class="card-tab-label" data-i18n="imap.add_account">添加 IMAP 账号</span></button>
+              <button class="card-tab" role="tab" data-tab="smtp" data-on-click="selectConfigTab" data-args='["imap-config","smtp"]'><span class="card-tab-label" data-i18n="smtp.title">子域名收信</span></button>
+              <button class="card-tab" role="tab" data-tab="words" data-on-click="selectConfigTab" data-args='["imap-config","words"]'><span class="card-tab-label" data-i18n="smtp.words">全局词典</span></button>
           </div>
           <button class="fold-toggle" data-i18n-title="common.toggle" title="展开/收起" data-on-click="toggleFoldPanel" data-args='["imap-config"]'><span class="collapse-caret"></span></button>
         </div>
         <div class="fold-body">
+        <div class="config-pane fold-pad mh-x-smtp" role="tabpanel" data-pane="smtp" hidden>
+          <div class="pane-actions"><span class="form-hint" id="smtp-health" role="status"></span><button class="btn" data-on-click="smtpStep" data-args='["diagnose"]' data-i18n="smtp.diagnose">诊断服务</button></div>
+          <div class="form-row">
+            <div class="form-group"><label for="smtp-domain" data-i18n="common.domain">域名</label><select id="smtp-domain" data-on-change="smtpSelect"></select></div>
+            <div class="form-group wide" id="smtp-auth"><label for="smtp-token" data-i18n="smtp.token">Cloudflare Token（手动配置可留空）</label><input type="password" id="smtp-token" autocomplete="new-password" spellcheck="false"><span class="field-hint" data-i18n="smtp.scope">仅需该域的区域读取、DNS 编辑权限。用后即清空。</span></div>
+          </div>
+          <div id="smtp-info"></div>
+          <div class="pane-actions" id="smtp-actions"></div>
+          <p role="status" id="smtp-feedback"></p>
+        </div>
+        <div class="config-pane fold-pad mh-x-smtp" role="tabpanel" data-pane="words" hidden>
+          <div class="form-group"><label for="smtp-import" data-i18n="smtp.import">添加词汇 · 每行一个，全域共享</label><textarea id="smtp-import" rows="2" class="textarea" placeholder="northwind&#10;bright-studio" spellcheck="false"></textarea></div>
+          <div class="pane-actions"><span class="form-hint" data-i18n="smtp.format">字母、数字和中间连字符，最多 63 个字符。预览不占用次数。</span><button class="btn btn-primary" data-on-click="smtpWords" data-args='["add"]' data-i18n="smtp.add">导入词汇</button></div>
+          <div class="pane-actions"><span class="form-hint mono" id="smtp-preview"></span><button class="btn" data-on-click="smtpWords" data-i18n="smtp.preview">换一组预览</button></div>
+          <div class="form-group"><label for="smtp-filter" data-i18n="smtp.filter">筛选词汇</label><input type="search" id="smtp-filter" data-on-input="filterSmtpWords"></div>
+          <div id="smtp-words" class="mh-x-word-list"></div>
+        </div>
         <div class="config-pane fold-pad" role="tabpanel" data-pane="setup" id="worker-setup">
           <div id="ws-start">
             <h3 data-i18n="ws.start">1 / 3　准备收件域名</h3>
@@ -633,7 +662,7 @@ try {
           </div>
         </div>
         <div class="table-wrap"><table>
-          <thead><tr><th><input type="checkbox" id="imap-check-all" data-on-change="toggleAllImap" data-args='[{"$":"checked"}]'></th><th data-i18n="common.domain">域名</th><th data-i18n="imap.delivery">收件方式</th><th data-i18n="imap.issuance">发号</th><th data-i18n="imap.connection">收件状态</th><th data-i18n="common.actions">操作</th></tr></thead>
+          <thead><tr><th><input type="checkbox" id="imap-check-all" data-on-change="toggleAllImap" data-args='[{"$":"checked"}]'></th><th data-i18n="common.domain">域名</th><th data-i18n="imap.delivery">收件方式</th><th data-i18n="imap.issuance">发号</th><th data-i18n="smtp.title">子域名收信</th><th data-i18n="imap.connection">收件状态</th><th data-i18n="common.actions">操作</th></tr></thead>
           <tbody id="imap-account-list"></tbody>
         </table></div>
       </div>

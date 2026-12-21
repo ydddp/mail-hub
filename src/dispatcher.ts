@@ -9,14 +9,14 @@ import { errorMessage, httpStatus, ImapAddressConflictError, InvalidImapUsername
 import { EXAMPLE_SERVICE_RE, evaluateDispatch } from './dispatch-rules.js';
 import { claimCreationRecovery } from './creation-recovery.js';
 import { canonicalBlockDomain } from './mail-address.js';
+import { allocateChild, childRequest, claimChild, SubdomainError, type Allocation, type SubdomainOptions } from './subdomains.js';
 
 const log = createLogger('dispatcher');
 
-interface DispatchOptions {
+interface DispatchOptions extends SubdomainOptions {
   for?: string;
   provider?: string;
   domain?: string;
-  subdomain?: string;
   username?: string;
   account?: string;
   duration?: number;
@@ -177,11 +177,13 @@ function saveInbox(
   id: string,
   inbox: InboxData,
   targetService?: string,
-  ownerKey?: string
+  ownerKey?: string,
+  child?: Allocation
 ): void {
   const db = getDb();
   try {
     db.transaction(() => {
+      if (child) claimChild(child);
       if (inbox.creationRecoveryId) claimCreationRecovery(inbox.creationRecoveryId, id, inbox);
       db.prepare(
         `INSERT INTO inboxes (id, provider, address, auth_data, api_base, target_service, owner_key, expires_at)
@@ -214,14 +216,15 @@ async function tryCreateInbox(
   provider: BaseProvider,
   providerName: string,
   opts: DispatchOptions,
-  domain?: string
+  domain?: string,
+  child?: Allocation
 ): Promise<DispatchResult> {
   const id = nanoid(12);
   const duration = sanitizeDuration(opts.duration);
   const createOpts: ProviderCreateOptions = {
     ...(domain ? { domain } : {}),
     ...(opts.for ? { for: opts.for } : {}),
-    ...(opts.subdomain ? { subdomain: opts.subdomain } : {}),
+    ...(child ? { subdomain: child.label } : opts.subdomain ? { subdomain: opts.subdomain } : {}),
     ...((providerName === PROVIDER.IMAP ? Object.hasOwn(opts, 'username') : !!opts.username) ? { username: opts.username } : {}),
     ...(opts.account ? { account: opts.account } : {}),
     ...(opts.alias ? { alias: true } : {}),
@@ -258,7 +261,7 @@ async function tryCreateInbox(
         // An unknown requested domain may use the provider's initial fallback.
         // Once resolved, a collision must never escape to another domain.
         imapDomain = actualDomain;
-        createOpts.domain = imapDomain;
+        createOpts.domain = child?.domain ?? imapDomain;
       }
     } catch (error) {
       refundFailedCreate(error);
@@ -266,10 +269,11 @@ async function tryCreateInbox(
     }
     expiresAt = resolveExpiresAt(inbox.expiresAt, duration);
     try {
-      saveInbox(id, { ...inbox, expiresAt }, opts.for, opts.ownerKey);
+      saveInbox(id, { ...inbox, expiresAt }, opts.for, opts.ownerKey, child);
       break;
     } catch (error) {
       await provider.releaseInbox(inbox, id).catch(() => {});
+      if (error instanceof SubdomainError) refundFailedCreate(error);
       if (providerName === PROVIDER.IMAP && isImapAddressConflict(error)) {
         // The trigger is authoritative when two prechecks raced. Retry the
         // entire local create + INSERT under the original reservation.
@@ -308,6 +312,14 @@ export async function dispatch(opts: DispatchOptions): Promise<DispatchResult> {
   }
 
   const needPolling = opts.needPolling !== false;
+  const request = childRequest(opts);
+  // Even the root branch of mixed mode must honor the requested parent and provider.
+  const domainPolicy = request || opts.subdomainMode !== undefined;
+  if (domainPolicy && !opts.provider) {
+    const candidate = evaluateDispatch({ service: opts.for, needPolling }).candidates.find(c => c.provider === PROVIDER.IMAP);
+    if (!candidate?.eligible) throw new SubdomainError();
+    opts.provider = PROVIDER.IMAP;
+  }
 
   if (opts.provider) {
     const p = registry.get(opts.provider);
@@ -318,6 +330,13 @@ export async function dispatch(opts: DispatchOptions): Promise<DispatchResult> {
       throw new Error(`Provider '${opts.provider}' is rate-limited`);
     }
     const blockedDomains = opts.for ? getBlockedDomains(opts.for) : new Set<string>();
+    if (request) {
+      const child = await allocateChild(request, opts.domain, d => isDomainBlocked(d, blockedDomains));
+      return tryCreateInbox(p, p.meta.name, opts, child.domain, child);
+    }
+    if (domainPolicy && opts.domain && !(await p.getDomains()).includes(canonicalImapAddress(opts.domain))) {
+      throw new SubdomainError('Requested parent is unavailable');
+    }
     const domain = await selectAllowedDomain(p, opts.domain, blockedDomains, opts.for, opts.alias);
 
     try {

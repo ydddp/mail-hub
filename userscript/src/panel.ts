@@ -4,7 +4,7 @@ import { currentLang, t } from './i18n.js';
 import type { MessageKey } from './i18n.js';
 import { clampPosition, dockPosition, snapToEdge } from './layout.js';
 import type { Position } from './layout.js';
-import type { ProviderSummary } from './api.js';
+import type { DomainMailChoice, ProviderSummary } from './api.js';
 import type { LanguagePreference, ThemePreference } from './storage.js';
 import type { Capsule, CapsuleAction, DrawerPlan, LinkInfo, Stage } from './view.js';
 export type { Position };
@@ -50,8 +50,10 @@ export interface PanelView {
   /** Set when the current inbox belongs to another site than this page. */
   foreignService: string | null;
   providers: ProviderSummary[];
+  parentDomains: string[];
   provider: string | null;
   inboxProvider: string | null;
+  domainMail: DomainMailChoice | null;
   expiresAt: string | null;
   address: string | null;
   result: PanelResult | null;
@@ -92,6 +94,7 @@ export interface PanelCallbacks {
   finish(): void;
   reportOnly(): void;
   discardAndClose(): void;
+  failAndClose(): void;
   discardAndReplace(): void;
   endUse(): void;
   askReplace(): void;
@@ -99,6 +102,7 @@ export interface PanelCallbacks {
   cancelReplace(): void;
   saveService(service: string): void;
   selectProvider(provider: string | null): void;
+  selectDomain(choice: DomainMailChoice): void;
   toggleBody(): void;
   setDrawer(drawer: 'closed' | 'main' | 'settings'): void;
   setTheme(theme: ThemePreference): void;
@@ -175,6 +179,33 @@ const MARKUP = `
           <select data-ref="provider" data-i18n-aria="drawer.providerSelect"></select>
         </div>
 
+        <div class="block domain" data-ref="domain" hidden>
+          <label class="domain-row parent-row">
+            <span data-i18n="domain.parent"></span>
+            <select data-ref="domain-parent" data-i18n-aria="domain.parentSelect"></select>
+          </label>
+          <div class="seg modes" role="group" data-i18n-aria="domain.mode">
+            ${['none', 'dictionary', 'random', 'mixed', 'custom'].map(mode => `<button type="button" data-action="domain" data-mode="${mode}" data-i18n="domain.${mode}"></button>`).join('')}
+          </div>
+          <label class="domain-row" data-ref="label-row" hidden>
+            <span data-i18n="domain.label"></span>
+            <input data-ref="domain-label" type="text" autocomplete="off" spellcheck="false" maxlength="63" placeholder="team-a">
+          </label>
+          <label class="domain-row" data-ref="percent-row" hidden>
+            <span data-i18n="domain.percent"></span>
+            <input type="range" min="0" max="100" data-ref="domain-percent">
+            <output data-ref="percent-value"></output>
+          </label>
+          <div class="domain-row" data-ref="sample-row">
+            <span data-i18n="domain.sample"></span><span class="mono" data-ref="domain-sample"></span>
+          </div>
+          <label class="domain-row" data-ref="limit-row" hidden>
+            <span data-i18n="domain.limit"></span>
+            <input data-ref="domain-limit" type="text" inputmode="numeric" autocomplete="off" data-i18n-placeholder="domain.unlimited">
+            <span data-i18n="domain.times"></span>
+          </label>
+        </div>
+
         <div class="block addr" data-ref="address-block">
           <div class="line">
             <span class="key" data-i18n="drawer.address"></span>
@@ -217,13 +248,21 @@ const MARKUP = `
         </div>
 
         <div class="block finish" data-ref="finish">
-          <div class="row">
+          <div class="row" data-ref="finish-row">
             <button class="btn primary grow" type="button" data-action="finish" data-ref="finish-btn" data-i18n="drawer.finish"></button>
             <button class="btn" type="button" data-action="end" data-ref="end-btn" data-i18n="drawer.end"></button>
           </div>
-          <div class="finish-links">
-            <button class="link" type="button" data-action="report-only" data-ref="report-only" data-i18n="drawer.reportOnly"></button>
-            <button class="link" type="button" data-action="discard-end" data-ref="discard-end" data-i18n="drawer.discardEnd"></button>
+          <div class="finish-links" data-ref="finish-links">
+            <button class="link" type="button" data-action="report-only" data-i18n="drawer.reportOnly" data-i18n-title="drawer.reportKeep" data-i18n-aria="drawer.reportKeep"></button>
+            <button class="link" type="button" data-action="fail" data-i18n="drawer.fail"></button>
+            <button class="link" type="button" data-action="discard-end" data-i18n="drawer.discardEnd"></button>
+          </div>
+          <div class="confirm" data-ref="fail-confirm" hidden>
+            <p data-ref="fail-warning"></p>
+            <div class="row end">
+              <button class="btn" type="button" data-action="cancel-fail" data-i18n="drawer.cancel"></button>
+              <button class="btn danger" type="button" data-action="confirm-fail" data-i18n="drawer.failEnd"></button>
+            </div>
           </div>
         </div>
 
@@ -409,6 +448,11 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
   const keyInput = ref<HTMLInputElement>('key');
   const serviceInput = ref<HTMLInputElement>('service-input');
   const providerSelect = ref<HTMLSelectElement>('provider');
+  const domainSelect = ref<HTMLSelectElement>('domain-parent');
+  const domainLabel = ref<HTMLInputElement>('domain-label');
+  const domainPercent = ref<HTMLInputElement>('domain-percent');
+  const domainLimit = ref<HTMLInputElement>('domain-limit');
+  let confirmingFailure = false;
   const labelInput = ref<HTMLInputElement>('label');
   const connPick = ref<HTMLSelectElement>('conn-pick');
   /** Delete needs a second click within a few seconds. */
@@ -443,9 +487,11 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
     // Labels that depend on state, and lists built from data, are redone too.
     drawerToggle.setAttribute('aria-label', drawer.dataset.open === 'true' ? t('ui.collapse') : t('ui.expand'));
     lastProviderSignature = '';
+    lastParentDomainSignature = '';
     delete connPick.dataset.signature;
   }
   let lastProviderSignature = '';
+  let lastParentDomainSignature = '';
   let flashTimer: ReturnType<typeof setTimeout> | null = null;
   let presence: Presence = 'hidden';
   let presenceToken = 0;
@@ -753,6 +799,47 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
     }
   }
 
+  function renderDomain(next: PanelView): void {
+    const choice = next.domainMail;
+    ref('domain').hidden = !next.plan.providerEditable || !choice;
+    if (!choice || !next.plan.providerEditable) return;
+
+    const parentDomains = [...next.parentDomains];
+    if (choice.domain && !parentDomains.includes(choice.domain)) parentDomains.unshift(choice.domain);
+    const parentSignature = parentDomains.join('|');
+    if (parentSignature !== lastParentDomainSignature) {
+      lastParentDomainSignature = parentSignature;
+      domainSelect.replaceChildren();
+      const auto = document.createElement('option');
+      auto.value = '';
+      auto.textContent = t('domain.parentAuto');
+      domainSelect.appendChild(auto);
+      for (const domain of parentDomains) {
+        const option = document.createElement('option');
+        option.value = domain;
+        option.textContent = domain;
+        domainSelect.appendChild(option);
+      }
+    }
+    domainSelect.value = choice.domain ?? '';
+
+    const { mode, percent = 50, label = '', maxUses = '1' } = choice;
+    for (const button of shadow.querySelectorAll<HTMLButtonElement>('[data-mode]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+    }
+    ref('label-row').hidden = mode !== 'custom';
+    ref('percent-row').hidden = mode !== 'mixed';
+    ref('limit-row').hidden = mode === 'none';
+    ref('sample-row').hidden = mode === 'mixed';
+    if (shadow.activeElement !== domainLabel) domainLabel.value = label;
+    if (shadow.activeElement !== domainLimit) domainLimit.value = maxUses;
+    domainPercent.value = String(percent);
+    ref('percent-value').textContent = `${percent}%`;
+    const child = mode === 'custom' ? label.trim().toLowerCase() || 'team-a' : mode === 'random' ? 'r4j8m2kt' : 'studio';
+    const parent = choice.domain || parentDomains[0] || 'example.com';
+    ref('domain-sample').textContent = `alex@${mode === 'none' ? '' : child + '.'}${parent}`;
+  }
+
   function renderResult(next: PanelView): void {
     const block = ref('result-block');
     const result = next.result;
@@ -835,6 +922,7 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
     if (!next.service && next.plan.providerEditable) ref('service-edit').hidden = false;
 
     renderProviders(next);
+    renderDomain(next);
 
     ref('address-block').hidden = !next.plan.showAddress || !next.address;
     ref('address').textContent = next.address ?? '';
@@ -852,8 +940,11 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
     const finish = ref('finish');
     finish.hidden = next.plan.finish === 'none';
     ref<HTMLButtonElement>('finish-btn').hidden = next.plan.finish !== 'full';
-    ref<HTMLButtonElement>('report-only').hidden = next.plan.finish !== 'full';
-    ref<HTMLButtonElement>('discard-end').hidden = next.plan.finish !== 'full';
+    if (next.plan.finish !== 'full' || next.confirmReplace || next.drawer !== 'main') confirmingFailure = false;
+    ref('finish-row').hidden = confirmingFailure;
+    ref('finish-links').hidden = confirmingFailure || next.plan.finish !== 'full';
+    ref('fail-confirm').hidden = !confirmingFailure;
+    ref('fail-warning').textContent = t('drawer.failWarning', { service: next.service ?? '' });
     ref<HTMLButtonElement>('end-btn').classList.toggle('primary', next.plan.finish === 'end-only');
     ref<HTMLButtonElement>('end-btn').classList.toggle('grow', next.plan.finish === 'end-only');
     // One connection: just say which. Several: switch right here.
@@ -989,6 +1080,7 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
   }
 
   function render(next: PanelView): void {
+    if (view?.address !== next.address || next.drawer !== 'main' || next.presence !== 'capsule') confirmingFailure = false;
     view = next;
     host.dataset.theme = next.theme;
     host.style.colorScheme = next.theme === 'system' ? 'light dark' : next.theme;
@@ -1095,6 +1187,13 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
         return;
       }
       case 'save-service': saveService(); return;
+      case 'domain': {
+        if (!view.domainMail) return;
+        const mode = button.dataset.mode as DomainMailChoice['mode'];
+        callbacks.selectDomain({ ...view.domainMail, mode });
+        if (mode === 'custom') domainLabel.focus();
+        return;
+      }
       case 'fill-address': if (view.address) callbacks.fill('email', view.address); return;
       case 'copy-address': if (view.address) callbacks.copy(view.address); return;
       case 'replace': callbacks.askReplace(); return;
@@ -1109,6 +1208,15 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
       case 'finish': callbacks.finish(); return;
       case 'end': callbacks.endUse(); return;
       case 'report-only': callbacks.reportOnly(); return;
+      case 'fail':
+      case 'cancel-fail':
+        confirmingFailure = button.dataset.action === 'fail';
+        render(view);
+        $<HTMLButtonElement>(confirmingFailure ? '[data-action="cancel-fail"]' : '[data-action="fail"]').focus();
+        return;
+      case 'confirm-fail':
+        if (confirmingFailure && view.plan.finish === 'full') callbacks.failAndClose();
+        return;
       case 'discard-end': callbacks.discardAndClose(); return;
       case 'settings': callbacks.setDrawer('settings'); return;
       case 'back': callbacks.setDrawer('main'); return;
@@ -1127,8 +1235,19 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
     callbacks.saveService(value);
   }
 
+  const onDomainInput = (event: Event) => {
+    const choice = view?.domainMail;
+    if (!choice) return;
+    if (event.target === domainPercent) callbacks.selectDomain({ ...choice, percent: domainPercent.valueAsNumber });
+    if (event.target === domainLabel) callbacks.selectDomain({ ...choice, label: domainLabel.value });
+    if (event.target === domainLimit) callbacks.selectDomain({ ...choice, maxUses: domainLimit.value.trim() });
+  };
+
   const onChange = (event: Event) => {
     if (event.target === providerSelect) callbacks.selectProvider(providerSelect.value === 'auto' ? null : providerSelect.value);
+    if (event.target === domainSelect && view?.domainMail) {
+      callbacks.selectDomain({ ...view.domainMail, domain: domainSelect.value || undefined });
+    }
     if (event.target === connPick) callbacks.switchConnection(connPick.value);
   };
 
@@ -1154,6 +1273,7 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
   relabel();
   shadow.addEventListener('click', onClick);
   shadow.addEventListener('change', onChange);
+  shadow.addEventListener('input', onDomainInput);
   shadow.addEventListener('keydown', onKeyDown);
   enableDrag(capsuleNode, 'shell');
   enableDrag(tab, 'tab');
@@ -1169,6 +1289,7 @@ export function createPanel(callbacks: PanelCallbacks): PanelHandle {
       clearInterval(ticker);
       shadow.removeEventListener('click', onClick);
       shadow.removeEventListener('change', onChange);
+      shadow.removeEventListener('input', onDomainInput);
       shadow.removeEventListener('keydown', onKeyDown);
       if (flashTimer) clearTimeout(flashTimer);
       host.remove();

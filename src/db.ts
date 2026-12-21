@@ -427,6 +427,29 @@ CREATE TABLE IF NOT EXISTS template_providers (
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS smtp_domains (
+  domain TEXT PRIMARY KEY,
+  mx TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  pending INTEGER NOT NULL DEFAULT 0,
+  managed_record TEXT,
+  excluded TEXT NOT NULL DEFAULT '[]',
+  probe TEXT,
+  probe_until TEXT,
+  verified_at TEXT
+);
+CREATE TABLE IF NOT EXISTS smtp_labels (
+  domain TEXT NOT NULL, label TEXT NOT NULL, uses INTEGER NOT NULL,
+  PRIMARY KEY(domain, label)
+);
+CREATE TABLE IF NOT EXISTS smtp_words (
+  word TEXT PRIMARY KEY, enabled INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS smtp_gateway (
+  id INTEGER PRIMARY KEY CHECK (id = 1), mx TEXT NOT NULL, seen_at TEXT NOT NULL,
+  received_day TEXT, received INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS imap_accounts (
   id TEXT PRIMARY KEY,
   host TEXT NOT NULL,

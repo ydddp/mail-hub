@@ -1,6 +1,6 @@
 {
   "name": "mail-hub",
-  "version": "0.18.2",
+  "version": "0.18.3",
   "private": true,
   "description": "Multi-provider temporary email aggregation service with unified API and verification code extraction.",
   "license": "AGPL-3.0-or-later",
@@ -20,6 +20,7 @@
     "typecheck:userscript": "tsc -p userscript/tsconfig.json",
     "build:userscript": "npm run typecheck:userscript && node userscript/build.mjs",
     "preview:userscript": "node userscript/dev/serve.mjs",
+    "smtp": "node dist/smtp-gateway.js",
     "start": "node dist/index.js"
   },
   "dependencies": {
@@ -31,6 +32,7 @@
     "imapflow": "^1.3.3",
     "nanoid": "^5.1.2",
     "postal-mime": "^4.2.1",
+    "smtp-server": "3.22.1",
     "undici": "^7.30.2"
   },
   "devDependencies": {

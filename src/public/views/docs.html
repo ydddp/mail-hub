@@ -68,6 +68,8 @@
           <div class="docs-nav-group">
             <div class="docs-nav-group-title" data-i18n="docs.imap_pool">域名邮箱</div>
             <a href="#doc-im-worker" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-post">POST</span><span data-i18n="imap.worker">Worker 域名</span></a>
+            <a href="#doc-im-smtp" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-get">GET</span><span data-i18n="smtp.title">子域名收信</span></a>
+            <a href="#doc-im-words" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-get">GET</span><span data-i18n="smtp.words">全局词典</span></a>
             <a href="#doc-im-stats" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-get">GET</span><span data-i18n="docs.nav_im_stats">池统计</span></a>
             <a href="#doc-im-list" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-get">GET</span><span data-i18n="docs.nav_im_list">账号列表</span></a>
             <a href="#doc-im-list-one" data-on-click="scrollDoc" data-args='[{"$":"event"},{"$":"el"}]'><span class="method m-get">GET</span><span data-i18n="docs.nav_im_list_one">账号详情</span></a>
@@ -142,7 +144,11 @@
                     <tr><td class="param-name">for</td><td class="param-type">string</td><td><span class="param-req yes" data-i18n="docs.yes">是</span></td><td data-i18n-html="docs.create_inbox_param_for">目标服务名（如 <code>twitter.com</code>），用于避开已封禁的域名。缺失返回 <code>400</code></td></tr>
                     <tr><td class="param-name">provider</td><td class="param-type">string</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n-html="docs.create_inbox_param_provider">指定渠道名（如 <code>mailtm</code>、<code>outlook</code>），不填则自动调度</td></tr>
                     <tr><td class="param-name">domain</td><td class="param-type">string</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n="docs.create_inbox_param_domain">指定域名</td></tr>
-                    <tr><td class="param-name">subdomain</td><td class="param-type">string</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n-html="docs.create_inbox_param_subdomain">泛子域名前缀（仅 YYDS 渠道），如 <code>team-a</code> → <code>user@team-a.example.com</code></td></tr>
+                    <tr><td class="param-name">subdomain</td><td class="param-type">string</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n-html="docs.create_inbox_param_subdomain">指定一级子域名（域名邮箱或 YYDS），如 <code>team-a</code></td></tr>
+                    <tr><td class="param-name">subdomainMode</td><td class="param-type">string</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n="smtp.doc_mode">域名邮箱：none、dictionary、random 或 mixed。与 subdomain 互斥。</td></tr>
+                    <tr><td class="param-name">subdomainRatio</td><td class="param-type">number</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n="smtp.doc_ratio">mixed 选用词典子域名的概率，0–1，默认 0.5。</td></tr>
+                    <tr><td class="param-name">subdomainReuse</td><td class="param-type">boolean</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n="smtp.doc_reuse">允许重复使用标签，默认 false。</td></tr>
+                    <tr><td class="param-name">subdomainMaxUses</td><td class="param-type">number</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n="smtp.doc_limit">允许复用时的累计分配上限，正整数。</td></tr>
                     <tr><td class="param-name">alias</td><td class="param-type">boolean</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n-html="docs.create_inbox_param_alias">要一个子地址别名（<code>账号+标签@域名</code>）。标签由服务端生成，不要自己传。仅 Outlook 支持，其他渠道忽略——请以响应里的 <code>address</code> 为准</td></tr>
                     <tr><td class="param-name">duration</td><td class="param-type">number</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n="docs.create_inbox_param_duration">邮箱有效时长（秒），最小 60，最大 30 天；到期自动关闭并释放资源</td></tr>
                     <tr><td class="param-name">needPolling</td><td class="param-type">boolean</td><td><span class="param-req no" data-i18n="docs.no">否</span></td><td data-i18n-html="docs.create_inbox_param_needPolling">是否要求渠道支持轮询收信，默认 <code>true</code></td></tr>
@@ -156,6 +162,9 @@
   <span class="ck">"expiresAt"</span>: <span class="cs">"2025-01-01T12:00:00Z"</span>,
   <span class="ck">"features"</span>: { <span class="ck">"pollInbox"</span>: <span class="cv">true</span>, <span class="ck">"attachments"</span>: <span class="cv">false</span>, ... }
 }</pre>
+                <div class="docs-note" data-i18n="smtp.doc_create">域名邮箱用 provider: "imap"，domain 填父域。下例有 70% 的概率分配词典子域，其余使用根域。子域需先验证，无法分配时返回 409，不会改发根域。</div>
+                <pre class="docs-code">{ "for": "twitter.com", "provider": "imap", "domain": "example.com",
+  "subdomainMode": "mixed", "subdomainRatio": 0.7 }</pre>
                 <div class="docs-note" data-i18n="docs.create_inbox_note">自动调度按「调度顺序」逐个尝试渠道，跳过已禁用、仅手动、限流/冷却中的；顺序可全局或按目标服务设置，用 GET /api/dispatch/preview 可预演。Outlook 渠道从账号池中分配。</div>
               </div>
             </div>
@@ -1176,6 +1185,39 @@
                 <pre class="docs-code">{ "domains": ["mydomain.com", "mail.mydomain.net"], "active": true }</pre>
                 <div class="docs-label" data-i18n="docs.response_200">响应 200</div>
                 <pre class="docs-code">{ "added": 1, "migrated": 1, "unchanged": 0 }</pre>
+              </div>
+            </div>
+
+            <div class="docs-endpoint" id="doc-im-smtp">
+              <div class="docs-endpoint-header" data-on-click="toggleParentOpen" data-args='[{"$":"el"}]'>
+                <span class="method-tag m-get">GET</span>
+                <span class="path">/api/imap/smtp/status</span>
+                <span class="desc" data-i18n="smtp.title">子域名收信</span>
+              </div>
+              <div class="docs-endpoint-body">
+                <div class="docs-note" data-i18n="smtp.doc_status">需设置 API_SECRET 并以管理员身份访问。返回网关心跳和各域名状态。独立 SMTP 网关只收子域名邮件，不改变根域收信。</div>
+                <pre class="docs-code">POST /api/imap/smtp/preview  { "domain": "example.com" }
+POST /api/imap/smtp/apply    { "domain": "example.com", "confirmation": "…" }</pre>
+                <div class="docs-note" data-i18n="smtp.doc_plan">先只读预览，核对后将返回的 confirmation 加到原请求中提交。手动配置通配 MX，或在两次请求体中都传 Cloudflare token 自动配置。请用 HTTPS，不要记录令牌。</div>
+                <pre class="docs-code">POST /api/imap/smtp/verify   { "domain": "example.com" }</pre>
+                <div class="docs-note" data-i18n="smtp.doc_verify">用外部邮箱在 15 分钟内向返回的 address 发信，再次调用 verify，直到 enabled 为 true 才能发号。</div>
+                <pre class="docs-code">POST /api/imap/smtp/disable  { "domain": "example.com", "confirm": true }
+POST /api/imap/smtp/detach   { "domain": "example.com", "confirm": true }</pre>
+                <div class="docs-note" data-i18n="smtp.doc_detach">暂停只停发新地址。现有收件箱全部关闭或到期后才能解绑。只删除 Mail Hub 创建且未被修改的 MX，此时解绑还需传 token。</div>
+              </div>
+            </div>
+
+            <div class="docs-endpoint" id="doc-im-words">
+              <div class="docs-endpoint-header" data-on-click="toggleParentOpen" data-args='[{"$":"el"}]'>
+                <span class="method-tag m-get">GET</span>
+                <span class="path">/api/imap/smtp/words</span>
+                <span class="desc" data-i18n="smtp.words">全局词典</span>
+              </div>
+              <div class="docs-endpoint-body">
+                <div class="docs-note" data-i18n="smtp.doc_words">需设置 API_SECRET 并以管理员身份访问。返回所有域名共用的 words 和样例 preview。每次 POST 选择一种操作；内置词可停用，不能删除。</div>
+                <pre class="docs-code">POST /api/imap/smtp/words  { "add": ["northwind"] }
+POST /api/imap/smtp/words  { "word": "northwind", "enabled": false }
+POST /api/imap/smtp/words  { "remove": "northwind" }</pre>
               </div>
             </div>
 

@@ -91,6 +91,46 @@ describe('request boundary', () => {
     expect(JSON.parse(sent[0].body!)).toEqual({ for: 'discord.com', needPolling: true });
   });
 
+  it.each([
+    ['imap', { mode: 'none' }, {}],
+    ['imap', { mode: 'none', domain: 'Example.COM' }, { domain: 'example.com' }],
+    ['imap', { mode: 'dictionary' }, { subdomainMode: 'dictionary' }],
+    ['imap', { mode: 'random', maxUses: '' }, { subdomainMode: 'random', subdomainReuse: true }],
+    ['imap', { mode: 'mixed', percent: 0 }, { subdomainMode: 'mixed', subdomainRatio: 0 }],
+    ['imap', { mode: 'mixed', domain: 'Mail.Example.COM', percent: 70, maxUses: '5' }, { domain: 'mail.example.com', subdomainMode: 'mixed', subdomainRatio: 0.7, subdomainReuse: true, subdomainMaxUses: 5 }],
+    ['imap', { mode: 'custom', domain: 'Example.COM', label: 'Team-A', percent: 70 }, { domain: 'example.com', subdomain: 'team-a' }],
+    ['yyds', { mode: 'custom', label: 'team-a' }, {}],
+    [null, { mode: 'dictionary' }, {}],
+  ] as const)('maps only the chosen Domain Mail options: %s %j', async (provider, domainMail, expected) => {
+    const { sent, send } = recorder(() => json(201, { id: 'x', address: 'a@team-a.example.com', provider: 'imap' }));
+    await client(send).createInbox({ service: 'discord.com', provider, domainMail });
+    expect(JSON.parse(sent[0].body!)).toEqual({ for: 'discord.com', needPolling: true, ...(provider ? { provider } : {}), ...expected });
+  });
+
+  it.each([{ mode: 'custom', label: '' }, { mode: 'custom', label: 'bad.label' }, { mode: 'mixed', percent: 110 },
+    { mode: 'random', maxUses: '0' }, { mode: 'dictionary', maxUses: '1.5' }] as const)('rejects invalid input before allocation: %j', async domainMail => {
+    const { sent, send } = recorder(() => json(201, {}));
+    await expect(client(send).createInbox({ service: 'discord.com', provider: 'imap', domainMail })).rejects.toMatchObject({ kind: 'invalid' });
+    expect(sent).toHaveLength(0);
+  });
+
+  it('lists the selectable parent domains from the provider endpoint', async () => {
+    const { sent, send } = recorder(() => json(200, {
+      provider: 'imap', domainMode: 'preselect', domains: ['alpha.example', 'beta.example'],
+    }));
+    await expect(client(send).listProviderDomains('imap')).resolves.toEqual({
+      provider: 'imap', domainMode: 'preselect', domains: ['alpha.example', 'beta.example'],
+    });
+    expect(sent[0].url).toBe('https://mail.example.com/api/providers/imap/domains');
+  });
+
+  it('recognizes explicit subdomain support, not just an old imap provider', async () => {
+    for (const flag of [true, undefined]) {
+      const { send } = recorder(() => json(200, { providers: [{ name: 'imap', features: { pollInbox: true, subdomains: flag } }] }));
+      expect((await client(send).listProviders())[0].features.subdomains).toBe(flag === true);
+    }
+  });
+
   it('sends the provider only when one was chosen explicitly', async () => {
     const { sent, send } = recorder(() => json(201, {
       id: 'inbox-2', address: 'beta@mailgw.example', provider: 'mailgw',
@@ -296,6 +336,18 @@ describe('failure classification', () => {
     const { send } = recorder(() => ({ status: 200, responseText: '<html>login</html>', headers: {} }));
 
     await expect(client(send).listProviders()).rejects.toMatchObject({ kind: 'protocol' });
+  });
+
+  it.each(['fail_recorded', 'auto_blocked'])('reports fail separately from discard: %s', async action => {
+    const { sent, send } = recorder(() => json(200, { ok: true, action }));
+    expect(await client(send).reportFailure('id/a', 'Discord.com')).toEqual({ ok: true, action });
+    expect(sent[0]).toMatchObject({ method: 'POST', url: 'https://mail.example.com/api/inbox/id%2Fa/report' });
+    expect(JSON.parse(sent[0].body!)).toEqual({ outcome: 'fail', service: 'discord.com' });
+  });
+
+  it.each(['reportFailure', 'reportSuccess', 'reportDiscard'] as const)('requires a positive acknowledgement for %s', async method => {
+    const { send } = recorder(() => json(200, {}));
+    await expect(client(send)[method]('inbox-1', 'discord.com')).rejects.toMatchObject({ kind: 'protocol' });
   });
 
   it('reportDiscard sends outcome: discard with the normalized service', async () => {

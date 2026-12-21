@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { allRows, BLOCK_DOMAIN_SQL, buildSetClause, canonicalImapAddress, getDb, getRow, logActivity } from '../db.js';
 import { inboundConfigured } from '../inbound-mail.js';
 import { DOMAIN, workerSetup } from './worker-setup.js';
+import { smtpBusy, smtpSetup } from './smtp-setup.js';
 import { requireAdmin, type AdminEnv } from './admin.js';
 import { domainDelivery, testImapConnection } from '../providers/imap.js';
 import { evictClient } from '../providers/imap-core.js';
@@ -46,6 +47,7 @@ export const imapRoutes = new Hono<AdminEnv>();
 
 imapRoutes.use('/imap/*', requireAdmin);
 imapRoutes.route('/imap/worker-setup', workerSetup);
+imapRoutes.route('/imap/smtp', smtpSetup);
 
 imapRoutes.get('/imap/accounts', (c) => {
   const db = getDb();
@@ -136,6 +138,9 @@ imapRoutes.put('/imap/accounts/:id', async (c) => {
   if (domainDelivery(existing.domain, existing.delivery) === 'worker' && Object.keys(body).some(k => k !== 'status')) {
     return c.json({ error: 'Worker domains only support status changes' }, 409);
   }
+  if (body.domain !== undefined && (smtpBusy(existing.domain) || db.prepare('SELECT 1 FROM smtp_domains WHERE domain=?').get(canonicalImapAddress(existing.domain)))) {
+    return c.json({ error: 'Detach SMTP before renaming the domain' }, 409);
+  }
   if (body.domain !== undefined && (typeof body.domain !== 'string' || !body.domain.trim() ||
       domainDelivery(body.domain, existing.delivery) === 'worker' || accountsForDomain(body.domain).some(a => a.delivery === 'worker'))) {
     return c.json({ error: 'Invalid or Worker-managed domain' }, 409);
@@ -160,9 +165,12 @@ imapRoutes.put('/imap/accounts/:id', async (c) => {
 
 imapRoutes.delete('/imap/accounts/:id', (c) => {
   const db = getDb();
-  const existing = db.prepare(`SELECT id FROM imap_accounts WHERE id = ?`).get(c.req.param('id'));
+  const existing = getRow<{domain:string}>(db, `SELECT domain FROM imap_accounts WHERE id = ?`, c.req.param('id'));
   if (!existing) return c.json({ error: 'Account not found' }, 404);
 
+  if (smtpBusy(existing.domain) || db.prepare('SELECT 1 FROM smtp_domains WHERE domain=?').get(canonicalImapAddress(existing.domain))) {
+    return c.json({ error: 'Detach SMTP before removing the domain' }, 409);
+  }
   db.prepare(`DELETE FROM imap_accounts WHERE id = ?`).run(c.req.param('id'));
   evictClient(`imap:${c.req.param('id')}`);
   logActivity('rose', `Removed IMAP account ${c.req.param('id')}`);

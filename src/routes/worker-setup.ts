@@ -48,24 +48,25 @@ workerSetup.post('/probe', async c => {
   return c.json({ received: Boolean(found) });
 });
 
-class SetupFailure extends Error {}
+export class SetupFailure extends Error {}
 interface Rule { enabled: boolean; actions: { type: string; value?: string[] }[]; matchers: { type: string }[]; tag?: string }
 interface Routing { enabled: boolean; status: string }
 interface Binding { type: string; name: string; text?: string }
 interface Zone { id: string; name: string; status: string; account: { id: string } }
 
 // No client-supplied request paths, redirects, provider error bodies or persisted API tokens.
-function cloudflare(token: string) {
-  return async function request<T>(path: string, failure: string, body?: FormData | object): Promise<T> {
+export function cloudflare(token: string) {
+  return async function request<T>(path: string, failure: string, body?: FormData | object, method?: 'POST' | 'DELETE'): Promise<T> {
     const form = body instanceof FormData;
     try {
       const response = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
-        method: !body ? 'GET' : path.endsWith('/dns') ? 'POST' : 'PUT',
+        method: method ?? (!body ? 'GET' : path.endsWith('/dns') ? 'POST' : 'PUT'),
         redirect: 'error', signal: AbortSignal.timeout(12_000),
         headers: { Authorization: `Bearer ${token}`, ...(body && !form ? { 'Content-Type': 'application/json' } : {}) },
         body: form ? body : body ? JSON.stringify(body) : undefined,
       });
-      const data = await response.json() as { success: boolean; result: T; errors?: { code: number }[] };
+      const data = await response.json() as { success: boolean; result: T; errors?: { code: number }[]; result_info?: { total_pages: number } };
+      if (path.includes('/dns_records?per_page=') && (data.result_info?.total_pages ?? 1) > 1) throw new SetupFailure('dns_incomplete');
       if (response.status === 404 && path.endsWith('/settings') && data.errors?.[0]?.code === 10007) throw new SetupFailure('missing_script');
       if (response.status === 429) throw new SetupFailure('rate');
       if (!response.ok || !data.success || !data.result) throw new SetupFailure(failure);

@@ -1,5 +1,5 @@
 import { ApiError, createApiClient, normalizeBaseUrl } from './api.js';
-import type { ApiClient, ProviderSummary } from './api.js';
+import type { ApiClient, DomainMailChoice, ProviderSummary, ReportOutcome } from './api.js';
 import { fillPage, trackPageFocus } from './fill.js';
 import { resolveLang, setLang, t } from './i18n.js';
 import type { FillKind } from './fill.js';
@@ -43,6 +43,8 @@ interface UiState {
   mode: 'connect' | 'ready';
   connect: ConnectForm | null;
   providers: ProviderSummary[];
+  /** Active parent domains offered by the IMAP/Worker provider. */
+  parentDomains: string[];
   /** Provider for the next allocation; null = auto. */
   provider: string | null;
   /** A poll loop is running. */
@@ -138,6 +140,7 @@ export async function main(): Promise<void> {
     mode: connection ? 'ready' : 'connect',
     connect: null,
     providers: [],
+    parentDomains: [],
     provider: connection ? settings.lastProvider[identityId(connection.baseUrl, connection.apiKey)] ?? null : null,
     waiting: false,
     waitingSince: null,
@@ -160,6 +163,8 @@ export async function main(): Promise<void> {
   /** Main domain that owns positions and site preferences. */
   const siteKey = () => pageService() ?? session?.state.inbox?.service ?? 'unknown';
   const persistSettings = () => saveSettings(store, settings);
+  const domainChoice = (): DomainMailChoice => settings.domainMail[ownerId() ?? ''] ?? { mode: 'none' };
+  const supportsChildren = () => ui.providers.some(p => p.name === 'imap' && p.features.subdomains);
 
   // ----------------------------------------------------------------- render
 
@@ -203,6 +208,8 @@ export async function main(): Promise<void> {
       foreignService: live && inbox && nextService !== inbox.service ? inbox.service : null,
       providers: ui.providers,
       provider: ui.provider,
+      parentDomains: ui.parentDomains,
+      domainMail: ui.provider === 'imap' && supportsChildren() ? domainChoice() : null,
       inboxProvider: inbox?.provider ?? null,
       expiresAt: inbox?.expiresAt ?? null,
       address: inbox?.address ?? null,
@@ -358,7 +365,22 @@ export async function main(): Promise<void> {
     const api = ensureClient();
     if (!api) return;
     try {
-      ui.providers = await api.listProviders();
+      const providers = await api.listProviders();
+      if (api !== client) return;
+      ui.providers = providers;
+      ui.parentDomains = [];
+      const imap = providers.find((provider) => provider.name === 'imap' && provider.features.subdomains);
+      if (imap) {
+        try {
+          const domains = await api.listProviderDomains('imap');
+          if (api !== client) return;
+          ui.parentDomains = domains.domains;
+        } catch {
+          // The provider list is still useful on an older server; hide the
+          // parent selector instead of making the whole assistant unusable.
+          ui.parentDomains = [];
+        }
+      }
       const remembered = ui.provider && ui.providers.find((provider) => provider.name === ui.provider);
       // A remembered provider that can no longer poll would fail every dispatch.
       if (ui.provider && (!remembered || !remembered.enabled || !remembered.features.pollInbox)) ui.provider = null;
@@ -443,8 +465,10 @@ export async function main(): Promise<void> {
   function leaveIdentity(): void {
     stopPolling();
     session = null;
+    ui.pending = null;
     client = null;
     ui.providers = [];
+    ui.parentDomains = [];
     ui.addressUsed = false;
     ui.bodies.clear();
     ui.bodyVisible = false;
@@ -539,7 +563,15 @@ export async function main(): Promise<void> {
     getting = true;
     setNotice(null);
     ui.confirmReplace = false;
-    const creating = active.createInbox({ service, provider: ui.provider });
+    const domainMail = ui.provider === 'imap' ? domainChoice() : undefined;
+    if (domainMail && domainMail.mode !== 'none' && !supportsChildren()) {
+      getting = false;
+      setNotice(t('note.createFailed'), 'error', t('domain.unsupported'));
+      ui.drawer = 'main';
+      render();
+      return;
+    }
+    const creating = active.createInbox({ service, provider: ui.provider, domainMail });
     render(); // the session is already in `creating`
     try {
       await creating;
@@ -549,34 +581,46 @@ export async function main(): Promise<void> {
       startPolling(Date.now());
     } catch (error) {
       if (isUnknownOutcome(error)) setNotice(t('note.createUnknown'), 'error', t('note.createUnknownAfter', { error: describeError(error) }));
-      else setNotice(t('note.createFailed'), 'error', describeError(error));
+      else setNotice(t('note.createFailed'), 'error', domainMail && domainMail.mode !== 'none' && error instanceof ApiError && error.status === 409
+        ? t('domain.unavailable') : describeError(error));
+      ui.drawer = 'main';
     } finally {
       getting = false;
       render();
     }
   }
 
-  async function reportAndClose(outcome: 'success' | 'discard' = 'success'): Promise<boolean> {
+  async function reportAndClose(outcome: ReportOutcome = 'success'): Promise<boolean> {
     const active = session;
-    if (!active?.state.inbox) return false;
+    if (!active?.state.inbox || ui.pending) return false;
     // A retry starts clean: the previous failure's label must not sit next to 上报中.
     setNotice(null);
     if (!active.state.reported) {
       ui.pending = 'reporting';
-      const reporting = outcome === 'discard' ? active.reportDiscard() : active.reportSuccess();
+      const resume = ui.waiting;
+      stopPolling();
+      const reporting = active.reportOutcome(outcome);
       render();
       try {
-        await reporting;
+        const result = await reporting;
+        if (active !== session) return false;
+        if (!result.ok || result.action === 'already_reported') {
+          ui.pending = null;
+          render();
+          return false;
+        }
       } catch (error) {
+        if (active !== session) return false;
         // Clear the in-flight marker before rendering, or the capsule stays on 上报中.
         ui.pending = null;
+        if (resume && active.state.phase === 'polling') startPolling();
         // Never pretend a success, and never continue into closing as if it had counted.
         if (isUnknownOutcome(error)) setNotice(t('note.reportUnknown'), 'error', t('note.reportUnknownAfter', { error: describeError(error) }));
         else setNotice(t('note.reportFailed'), 'error', t('note.reportFailedAfter', { error: describeError(error) }));
         render();
         return false;
       } finally {
-        ui.pending = null;
+        if (active === session) ui.pending = null;
       }
     }
     return await endUse();
@@ -755,6 +799,7 @@ export async function main(): Promise<void> {
       finish: () => { void reportAndClose('success'); },
       reportOnly: () => { void reportOnly(); },
       discardAndClose: () => { void reportAndClose('discard'); },
+      failAndClose: () => { void reportAndClose('fail'); },
       discardAndReplace: () => { void discardAndReplace(); },
       endUse: () => { void endUse(); },
       askReplace: () => { ui.confirmReplace = true; render(); },
@@ -772,7 +817,16 @@ export async function main(): Promise<void> {
         panel?.flash(t('fb.serviceSet', { service: resolved.service }));
         render();
       },
+      selectDomain: (choice) => {
+        const owner = ownerId();
+        if (!owner || ui.provider !== 'imap') return;
+        settings.domainMail[owner] = choice;
+        void persistSettings();
+        setNotice(null);
+        render();
+      },
       selectProvider: (provider) => {
+        setNotice(null);
         ui.provider = provider;
         session?.selectProvider(provider);
         const owner = ownerId();

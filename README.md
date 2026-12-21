@@ -134,6 +134,8 @@ pm2 start ecosystem.config.cjs
 
 从其他邮箱给向导提供的测试地址发信，检查送达，再确认接入。多个域名可共用同一 Worker；**批量导入域名只改 Mail Hub，不部署 Worker，也不检查实际送达**。发号开关不影响收件。恢复 IMAP 前先把 Cloudflare 路由切回原邮箱。详见 [管理 API](docs/API.md#imap-domain-email-admin)。
 
+如需子域名，在 **域名邮箱 → 子域名收信** 按域接入[独立 SMTP 网关](docs/API.md#smtp-subdomains)，建箱时即可指定标签、从词典选取、随机生成或按比例混用根域与词典子域，原有根域收信不变。
+
 ## 自定义渠道
 
 管理面板 **自定义渠道** 页面可通过 JSON 配置添加任意 REST 或 GraphQL 邮件渠道：

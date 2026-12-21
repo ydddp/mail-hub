@@ -57,6 +57,7 @@ describe('admin SPA actions', () => {
       },
     });
     expect(table.innerHTML).toMatch(/class="toggle"[^>]*><input [^>]*checked[^>]*data-on-change="setDomainStatus"/);
+    expect(table.innerHTML).toMatch(/class="toggle"[^>]*><input [^>]*data-on-change="toggleSmtpDomain"/);
     const buttons = [...table.innerHTML.matchAll(/<button ([^>]*)>([\s\S]*?)<\/button>/g)];
     expect(buttons.map(b => b[1].match(/data-on-click="(\w+)"/)?.[1])).toEqual(actions);
     for (const [, attrs, body] of buttons) {
@@ -81,6 +82,24 @@ describe('admin SPA actions', () => {
     expect(calls).not.toContain('/activity');
     expect(calls).not.toContain('/services');
     expect(rendered).toEqual(own);
+  });
+
+  it('exposes the complete parent-domain and subdomain policy in the manual create form', () => {
+    const markup = read('index.html');
+    expect(markup).toContain('id="i-inbox-domain"');
+    expect(markup).toContain('id="i-inbox-subdomain-mode"');
+    expect(markup).toContain('id="i-inbox-subdomain-ratio"');
+    expect(markup).toContain('id="i-inbox-subdomain-label"');
+    expect(markup).toContain('id="i-inbox-subdomain-max-uses"');
+    expect(markup).toContain('data-on-change="syncInboxSubdomain"');
+
+    const source = read('js/views/inboxes.js');
+    expect(source).toMatch(/body\.subdomainMode\s*=\s*mode/);
+    expect(source).toContain('body.subdomainRatio = Number(');
+    expect(source).toContain('/ 100');
+    expect(source).toMatch(/body\.subdomain\s*=\s*document\.getElementById/);
+    expect(source).toMatch(/body\.subdomainReuse\s*=\s*true/);
+    expect(source).toMatch(/body\.subdomainMaxUses\s*=\s*Number\(/);
   });
 
   it('writes no inline event handler attributes', () => {

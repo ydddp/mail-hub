@@ -6,6 +6,8 @@ import { confirmDialog } from '../core/dialog.js';
 import { t } from '../core/i18n.js';
 import { setCount } from '../core/motion.js';
 import { esc, escAttr, fmtTime, iconBtn, renderEmpty, renderLoadError, renderLoading, setTone, toast, toggleSwitch } from '../core/util.js';
+import { loadSmtp, smtpWords } from './smtp-setup.js';
+let smtpDomains = [];
 async function loadImap() {
   try {
     const s = await api('/imap/stats');
@@ -15,16 +17,17 @@ async function loadImap() {
     tag.textContent = t('imap.no_active');
     tag.hidden = s.active !== 0;
   } catch (e) { console.error('loadImap', e); }
-  await loadImapAccounts();
+  await Promise.all([loadImapAccounts(true), smtpWords()]);
 }
-async function loadImapAccounts() {
-  renderLoading('imap-account-list', 6);
+async function loadImapAccounts(refreshSmtp = false) {
+  renderLoading('imap-account-list', 7);
   const submit = document.getElementById('worker-import');
   const origin = document.getElementById('ws-origin');
   if (origin.value === '' && location.protocol === 'https:') origin.value = location.origin;
   submit.disabled = true;
   try {
     const data = await api('/imap/accounts');
+    if (refreshSmtp) smtpDomains = await loadSmtp(data.accounts || []);
     document.getElementById('imap-check-all').checked = false;
     submit.disabled = !data.inboundConfigured;
     document.getElementById('ws-existing').hidden = !data.inboundConfigured;
@@ -32,13 +35,15 @@ async function loadImapAccounts() {
     status.textContent = data.inboundConfigured ? t('imap.configured') : t('imap.unconfigured');
     setTone(status, data.inboundConfigured ? 'ok' : 'bad');
     if ((data.accounts || []).length === 0) {
-      renderEmpty('imap-account-list', 6, t('imap.empty'), t('ws.title'), on('click', 'openConfigTab', 'imap-config', 'setup', 'ws-domain'));
+      renderEmpty('imap-account-list', 7, t('imap.empty'), t('ws.title'), on('click', 'openConfigTab', 'imap-config', 'setup', 'ws-domain'));
       return;
     }
     const tbody = document.getElementById('imap-account-list');
     tbody.innerHTML = data.accounts.map(a => {
       const worker = a.delivery === 'worker';
       const active = a.status === 'active';
+      const domain = a.domain.trim().toLowerCase();
+      const smtp = smtpDomains.find(row => row.domain === domain);
       const connection = worker ? t('imap.local') : `${a.host}:${a.port} · ${a.user}${a.tls ? ' · TLS' : ''}`;
       const statusText = worker
         ? (a.last_received_at ? `${t('imap.latest')} ${fmtTime(a.last_received_at, 'date')}` : t('imap.no_mail'))
@@ -52,6 +57,7 @@ async function loadImapAccounts() {
         <td>${esc(a.domain)}</td>
         <td>${worker ? 'Cloudflare Worker' : 'IMAP'}</td>
         <td>${toggleSwitch(active, on('change', 'setDomainStatus', a.id, CHECKED), t(active ? 'imap.pause' : 'imap.resume'))}</td>
+        <td>${toggleSwitch(smtp?.enabled, on('change', 'toggleSmtpDomain', domain, CHECKED), `${t('smtp.title')} · ${domain}`)}${smtp?.pending ? ` <span class="badge badge-warn">${t('smtp.pending')}</span>` : ''}</td>
         <td>${esc(connection)}${statusText ? `<br><span class="field-hint">${esc(statusText)}</span>` : ''}</td>
         <td>
           ${modeAction}
@@ -61,7 +67,7 @@ async function loadImapAccounts() {
       </tr>
     `;
     }).join('');
-  } catch (e) { console.error('loadImapAccounts', e); renderLoadError('imap-account-list', 6, e, on('click', 'loadImapAccounts')); }
+  } catch (e) { console.error('loadImapAccounts', e); renderLoadError('imap-account-list', 7, e, on('click', 'loadImapAccounts', true)); }
 }
 async function importWorkerDomains(domain) {
   const input = document.getElementById('worker-domains');

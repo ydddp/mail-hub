@@ -1,6 +1,6 @@
 import { t } from './i18n.js';
 import { ApiError } from './api.js';
-import type { ApiClient, CodeResult, InboxStatus, MessageDetail, ProviderSummary, ReportResult } from './api.js';
+import type { ApiClient, CodeResult, CreateInboxInput, InboxStatus, MessageDetail, ProviderSummary, ReportOutcome, ReportResult } from './api.js';
 import { normalizeService } from './service.js';
 import {
   SESSION_VERSION,
@@ -16,13 +16,6 @@ export interface SessionDeps {
   tabId: string | null;
   now?: () => number;
   initialState?: SessionState | null;
-}
-
-export interface CreateInboxRequest {
-  /** Service resolved for the page the session was created on. */
-  service: string;
-  /** `null` = auto dispatch. Only affects this allocation. */
-  provider: string | null;
 }
 
 export interface WaitForCodeResult extends CodeResult {
@@ -169,7 +162,7 @@ export class AssistantSession {
     // list for a reason to rewrite the current inbox's provider.
   }
 
-  async createInbox(request: CreateInboxRequest): Promise<SessionState> {
+  async createInbox(request: CreateInboxInput): Promise<SessionState> {
     if (this.busy === 'create') return this.state;
     const service = normalizeService(request.service);
     if (!service) throw new Error(t('err.badService'));
@@ -187,7 +180,7 @@ export class AssistantSession {
     });
 
     try {
-      const created = await this.client.createInbox({ service, provider: request.provider });
+      const created = await this.client.createInbox({ ...request, service });
       this.assertCurrent(generation);
       await this.patch({
         phase: 'polling',
@@ -223,11 +216,11 @@ export class AssistantSession {
     }
   }
 
-  private async reportOutcome(outcome: 'success' | 'discard'): Promise<ReportResult> {
+  async reportOutcome(outcome: ReportOutcome): Promise<ReportResult> {
     const inbox = this.current.inbox;
     if (!inbox) throw new Error(t('err.noInbox'));
     // report is not idempotent upstream: two calls count as two reports.
-    if (this.busy === 'report') return { ok: this.current.reported, action: 'in_flight' };
+    if (this.busy) return { ok: false, action: 'in_flight' };
     if (this.current.reported || this.current.phase === 'report-unknown') {
       return { ok: this.current.reported, action: 'already_reported' };
     }
@@ -235,8 +228,17 @@ export class AssistantSession {
     // Another tab of the same connection may have reported while this one sat
     // open. `report` is not idempotent, so re-read the persisted flag before
     // spending a second call.
+    this.busy = 'report';
+    try {
+      return await this.sendReport(inbox, outcome);
+    } finally {
+      this.busy = null;
+    }
+  }
+
+  private async sendReport(inbox: NonNullable<SessionState['inbox']>, outcome: ReportOutcome): Promise<ReportResult> {
     const persisted = await this.store.load();
-    if (persisted?.reported || persisted?.phase === 'report-unknown') {
+    if (persisted?.phase === 'reporting' || persisted?.reported || persisted?.phase === 'report-unknown') {
       this.current = {
         ...this.current,
         reported: persisted.reported,
@@ -247,14 +249,13 @@ export class AssistantSession {
     }
 
     const generation = ++this.generation;
-    this.busy = 'report';
     const previousPhase = this.current.phase;
     await this.patch({ phase: 'reporting', requestStartedAt: this.now() });
 
     try {
-      const result = outcome === 'discard'
-        ? await this.client.reportDiscard(inbox.id, inbox.service)
-        : await this.client.reportSuccess(inbox.id, inbox.service);
+      const method = { success: 'reportSuccess', fail: 'reportFailure', discard: 'reportDiscard' } as const;
+      const result = await this.client[method[outcome]](inbox.id, inbox.service);
+      if (!result.ok) throw new ApiError('protocol', t('note.reportUnknown'));
       this.assertCurrent(generation);
       await this.patch({ phase: 'reported', reported: true, reportedAt: this.now(), requestStartedAt: null });
       return result;
@@ -266,8 +267,6 @@ export class AssistantSession {
         requestStartedAt: isUnknownOutcome(error) ? this.current.requestStartedAt : null,
       });
       throw error;
-    } finally {
-      this.busy = null;
     }
   }
 
@@ -313,7 +312,7 @@ export class AssistantSession {
   async finishSuccessfully(): Promise<{ reported: boolean; closed: boolean }> {
     // One combined action must not be started twice from a double click.
     if (this.busy) return { reported: this.current.reported, closed: this.current.phase === 'closed' };
-    await this.reportSuccess();
+    if (!(await this.reportSuccess()).ok) return { reported: false, closed: false };
     await this.closeInbox();
     return { reported: true, closed: true };
   }

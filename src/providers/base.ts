@@ -32,6 +32,8 @@ export interface ProviderMeta {
      * request. Optional so providers that cannot do it need no change.
      */
     alias?: boolean;
+    /** Understands Domain Mail subdomain options; not a live DNS check. */
+    subdomains?: boolean;
   };
 }
 

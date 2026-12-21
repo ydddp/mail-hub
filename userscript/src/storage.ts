@@ -181,6 +181,7 @@ export interface AssistantSettings {
   hiddenSites: string[];
   /** Last provider choice per connection identity; null means auto. */
   lastProvider: Record<string, string | null>;
+  domainMail: Record<string, import('./api.js').DomainMailChoice>;
   /** Panel top-left per main domain, so a moved panel comes back where it was. */
   panelPositions: Record<string, StoredPosition>;
   /** Floating button top-left per main domain. */
@@ -201,6 +202,7 @@ export function emptySettings(): AssistantSettings {
     hiddenForVisit: [],
     hiddenSites: [],
     lastProvider: {},
+    domainMail: {},
     panelPositions: {},
     fabPositions: {},
     shortcut: 'Alt+Shift+M',
@@ -220,6 +222,7 @@ export async function loadSettings(store: KeyValueStore): Promise<AssistantSetti
     hiddenForVisit: [...(stored.hiddenForVisit ?? [])],
     hiddenSites: [...(stored.hiddenSites ?? [])],
     lastProvider: { ...(stored.lastProvider ?? {}) },
+    domainMail: { ...(stored.domainMail ?? {}) },
     panelPositions: validPositions(stored.panelPositions),
     fabPositions: validPositions(stored.fabPositions),
   };

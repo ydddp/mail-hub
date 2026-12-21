@@ -117,6 +117,8 @@ Use a Cloudflare zone, a public HTTPS Mail Hub URL and an authenticated administ
 
 Send a message from another mailbox to the test address, verify receipt, then connect the domain. Multiple domains can share one Worker. Bulk import changes Mail Hub only; it does not deploy or test Cloudflare. Reroute mail before restoring IMAP. See the [admin API](docs/API.md#imap-domain-email-admin).
 
+Connect a domain to the [standalone SMTP gateway](docs/API.md#smtp-subdomains) under **Domain Mail → Subdomains** to request a specific, dictionary-based or random label, or mix root and dictionary addresses by ratio, without changing root delivery.
+
 ## Custom Providers
 
 Add any REST or GraphQL email provider via the **Custom Providers** page — no code changes needed:

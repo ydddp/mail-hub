@@ -182,6 +182,15 @@ select{cursor:pointer}
 /* A pane lays out its own rows: forms inside drop their panel padding. */
 .config-pane > .form-row{padding:0}
 .config-pane > .form-row + .form-row{margin-top:12px}
+.mh-x-smtp{overflow-wrap:anywhere}
+.mh-x-smtp .form-row{padding:0;align-items:flex-start}
+.mh-x-smtp :is(.form-group,input,select,.form-hint){min-width:0;max-width:100%}
+.mh-x-smtp>*+*:not(:empty),#smtp-info>*+*{margin-top:12px}
+.mh-x-smtp .pane-actions{flex-wrap:wrap}
+.mh-x-word-list{max-height:320px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:8px 24px}
+.mh-x-word-list>div{display:flex;align-items:center;gap:8px;min-height:32px;min-width:0}
+.mh-x-word-list .mono{flex:1;min-width:0}
+.mh-x-word-list .toggle{flex-shrink:0}
 #worker-setup{overflow-wrap:anywhere}
 #worker-setup h3{font-size:var(--text-lg);font-weight:var(--fw-medium)}
 #worker-setup .form-row{padding:0;margin-top:12px;align-items:stretch}

@@ -7,6 +7,7 @@ import { initGmailTool } from '../views/gmail-tool.js';
 import { loadIcloud } from '../views/icloud.js';
 import { loadImap } from '../views/imap.js';
 import { resetWorkerSetup } from '../views/worker-setup.js';
+import { resetSmtp } from '../views/smtp-setup.js';
 import { loadInboxes } from '../views/inboxes.js';
 import { loadKeys } from '../views/keys.js';
 import { loadOutlook } from '../views/outlook.js';
@@ -17,7 +18,7 @@ import { loadTemplates } from '../views/templates.js';
 import { loadYyds } from '../views/yyds.js';
 // ─── Navigation ───
 function loadView(v) {
-  if (v !== 'imap') resetWorkerSetup();
+  if (v !== 'imap') { resetWorkerSetup(); resetSmtp(); }
   if (v === 'dashboard') loadDashboard();
   else if (v === 'inboxes') loadInboxes();
   else if (v === 'blocks') { loadBlocks(); loadBlockRules(); }

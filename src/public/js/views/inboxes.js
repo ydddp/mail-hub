@@ -122,6 +122,16 @@ function queueInboxHistory() {
 
 function closeInboxHistory() { return loadInboxes(); }
 
+function syncInboxSubdomain(prefix) {
+  const mode = document.getElementById(prefix + 'inbox-subdomain-mode')?.value || 'none';
+  const ratio = document.getElementById(prefix + 'inbox-subdomain-ratio-group');
+  const label = document.getElementById(prefix + 'inbox-subdomain-label-group');
+  const limit = document.getElementById(prefix + 'inbox-subdomain-max-uses-group');
+  if (ratio) ratio.hidden = mode !== 'mixed';
+  if (label) label.hidden = mode !== 'custom';
+  if (limit) limit.hidden = mode === 'none';
+}
+
 async function createInbox(prefix) {
   const body = {};
   const f = document.getElementById(prefix + 'inbox-for').value.trim();
@@ -133,6 +143,23 @@ async function createInbox(prefix) {
   if (p) body.provider = p;
   if (d) body.domain = d;
   if (dur) body.duration = parseInt(dur) * 60; // UI 输入分钟，API 接口单位为秒
+  const modeEl = document.getElementById(prefix + 'inbox-subdomain-mode');
+  const mode = modeEl?.value || 'none';
+  if (mode !== 'none') {
+    if (mode === 'custom') {
+      body.subdomain = document.getElementById(prefix + 'inbox-subdomain-label').value.trim();
+    } else {
+      body.subdomainMode = mode;
+    }
+    if (mode === 'mixed') {
+      body.subdomainRatio = Number(document.getElementById(prefix + 'inbox-subdomain-ratio').value) / 100;
+    }
+    const maxUses = document.getElementById(prefix + 'inbox-subdomain-max-uses').value.trim();
+    if (maxUses !== '1') {
+      body.subdomainReuse = true;
+      if (maxUses) body.subdomainMaxUses = Number(maxUses);
+    }
+  }
   const aliasEl = document.getElementById(prefix + 'inbox-alias');
   if (aliasEl?.checked) body.alias = true;
   try {
@@ -747,4 +774,4 @@ async function batchReportInbox(outcome) {
   toast(msg, fail ? 'warn' : 'success');
   loadInboxes();
 }
-export { batchCloseInbox, batchReportInbox, clearCodeSession, closeInbox, closeInboxHistory, collapseOwnMessage, createInbox, deferredLoading, doClose, enterInboxDetail, exitInboxDetail, fadeOutDetail, fitMsgFrame, getCode, invalidateCodeView, loadEarlierMailbox, loadInboxHistory, loadInboxes, msgRow, msgTableHead, queueInboxHistory, queueInboxSearch, readMailboxMessage, readMessage, renderDetailError, renderMessage, reportInbox, resetCodeSession, toggleAllInbox, viewInbox, viewMailbox };
+export { batchCloseInbox, batchReportInbox, clearCodeSession, closeInbox, closeInboxHistory, collapseOwnMessage, createInbox, deferredLoading, doClose, enterInboxDetail, exitInboxDetail, fadeOutDetail, fitMsgFrame, getCode, invalidateCodeView, loadEarlierMailbox, loadInboxHistory, loadInboxes, msgRow, msgTableHead, queueInboxHistory, queueInboxSearch, readMailboxMessage, readMessage, renderDetailError, renderMessage, reportInbox, resetCodeSession, syncInboxSubdomain, toggleAllInbox, viewInbox, viewMailbox };

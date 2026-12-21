@@ -159,7 +159,6 @@ Request body (JSON):
     "for": "twitter.com",      // ⚠️ REQUIRED — target service domain for routing & statistics
     "provider": "mailtm",      // (optional) force a specific provider
     "domain": "example.com",   // (optional) request a specific email domain
-    "subdomain": "team-a",    // (optional) wildcard child domain prefix (YYDS provider only)
     "account": "me@icloud.com", // (optional) which pooled account to draw from (iCloud provider only)
     "alias": true,             // (optional) ask for a sub-address — see "Aliases" below
     "duration": 600,           // (optional) desired lifetime in seconds
@@ -570,13 +569,23 @@ Generated local parts are name-shaped rather than a random string
 (nathanlambert, lisa.chen, d_watson91, vera.oconnell8); pass "username"
 to choose your own. Addresses in use by a live inbox are never reissued.
 
-Prerequisites (done outside Mail Hub):
+Prerequisites for root addresses:
   - A domain with catch-all email enabled
   - For traditional delivery only: IMAP credentials for that mailbox
 
 Usage:
-  POST /api/inbox { "provider": "imap", "for": "twitter.com", "domain": "mydomain.com" }
-  → address: "juliahoffman@mydomain.com"
+  POST /api/inbox { "provider": "imap", "for": "twitter.com", "domain": "example.com" }
+  → address: "juliahoffman@example.com"
+
+Root delivery is unchanged by default. For verified SMTP subdomains:
+  POST /api/inbox { "provider": "imap", "for": "twitter.com", "subdomainMode": "dictionary" }
+Use subdomainMode none (root), dictionary, random or mixed. Only mixed accepts
+subdomainRatio (0–1, default 0.5, probability of a dictionary child). Instead of a mode,
+use subdomain to request one label, e.g. team-a. Reuse is off by default. Set
+subdomainReuse to true to allow it, optionally with subdomainMaxUses (positive integer,
+lifetime cap per parent and label). A required child never falls back to root.
+The optional domain is the parent. Use provider yyds explicitly for YYDS labels.
+Invalid options return 400; unavailable children or exhausted labels return 409.
 
 The "domain" field is optional — if omitted, a random configured domain is picked.
 Auto-dispatch: on by default (free). IMAP has trustLevel=10, so it leads the
@@ -602,6 +611,23 @@ PUT    /api/imap/accounts/:id           — Update account fields; status active
        Send { "delivery": "imap" } alone to restore a saved IMAP account after rerouting mail.
 DELETE /api/imap/accounts/:id           — Remove an account
 POST   /api/imap/accounts/:id/test      — Test IMAP connection
+
+#### Domain Mail → Subdomains (admin only, API_SECRET required)
+
+Use a separate SMTP gateway. Root MX and Worker/IMAP delivery stay unchanged.
+Use HTTPS. Keep tokens out of URLs and logs. Domain actions take the parent domain.
+GET    /api/imap/smtp/status    — Gateway heartbeat and per-domain state
+POST   /api/imap/smtp/preview   — {domain, token?}; inspect the wildcard MX without writes
+POST   /api/imap/smtp/apply     — Repeat preview input with its confirmation after approval.
+       Without a Cloudflare token configure the wildcard MX manually. Issuance stays pending.
+POST   /api/imap/smtp/verify    — {domain}; send a test email to the returned address within
+       15 minutes, then repeat this call. Wait for enabled: true before requesting children.
+POST   /api/imap/smtp/disable   — {domain, confirm:true}; stop issuance, keep active leases
+POST   /api/imap/smtp/detach    — After disable and last lease: {domain, confirm:true, token?}.
+       Only an unchanged MX created by Mail Hub can be removed; that requires a fresh token.
+GET    /api/imap/smtp/words     — Shared dictionary and sample labels
+POST   /api/imap/smtp/words     — One of {add:["northwind"]}, {word:"northwind", enabled:false}
+       or {remove:"northwind"}. Only custom words can be removed.
 
 ## Best Practices
 

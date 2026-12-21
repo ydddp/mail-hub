@@ -10,6 +10,7 @@ import { isMessageWithinInboxLifetime } from '../inbox-lifecycle.js';
 import { ImapAddressConflictError, InvalidImapUsernameError, MessageNotFoundError, NoAssetCreatedError } from '../errors.js';
 import { randomString } from '../utils.js';
 import { randomUsername } from '../username-generator.js';
+import { SMTP_BASE, SubdomainError } from '../subdomains.js';
 import { isInboundMailLocalOnly } from '../config.js';
 import { getInboundMessage, listInboundMessages } from '../inbound-mail.js';
 
@@ -30,7 +31,8 @@ export function domainDelivery(domain: string, delivery: string): 'worker' | 'im
   return isInboundMailLocalOnly(`@${domain}`) ? 'worker' : 'auto';
 }
 
-export function inboxDelivery(address: string) {
+export function inboxDelivery(address: string, apiBase?: string | null) {
+  if (apiBase === SMTP_BASE) return 'worker'; // local-only even after issuance stops
   const domain = canonicalImapAddress(address.slice(address.lastIndexOf('@') + 1));
   const row = getRow<{ delivery: string }>(getDb(),
     `SELECT delivery FROM imap_accounts WHERE ${BLOCK_DOMAIN_SQL} = ? AND delivery != 'auto' LIMIT 1`, domain);
@@ -144,6 +146,7 @@ export class ImapProvider extends BaseProvider {
     features: {
       customUsername: true,
       pollInbox: true,
+      subdomains: true,
       realtime: false,
       attachments: true,
     },
@@ -154,12 +157,13 @@ export class ImapProvider extends BaseProvider {
     return [...new Set(accounts.map((a) => canonicalImapAddress(a.domain)))];
   }
 
-  async createInbox(opts?: { domain?: string; username?: string }): Promise<InboxData> {
+  async createInbox(opts?: { domain?: string; username?: string; subdomain?: string }): Promise<InboxData> {
     const specifiedUsername = opts && Object.hasOwn(opts, 'username') ? normalizeUsername(opts.username) : undefined;
     let account: DomainAccount | undefined;
 
     if (opts?.domain) {
       account = getAccountByDomain(opts.domain);
+      if (!account && opts.subdomain) throw new SubdomainError();
       if (!account && inboxDelivery(`@${opts.domain}`) === 'worker') {
         throw new NoAssetCreatedError('Requested Worker domain is not available');
       }
@@ -170,8 +174,12 @@ export class ImapProvider extends BaseProvider {
       account = accounts[Math.floor(Math.random() * accounts.length)];
     }
 
-    const domain = canonicalImapAddress(account.domain);
+    const parent = canonicalImapAddress(account.domain);
+    const domain = opts?.subdomain ? `${opts.subdomain}.${parent}` : parent;
     const username = specifiedUsername ?? generateUniqueUsername(domain);
+    if (opts?.subdomain && (username.length > 64 || username.length + domain.length > 253 || !/^[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*$/.test(username))) {
+      throw new InvalidImapUsernameError();
+    }
     const address = canonicalImapAddress(`${username}@${domain}`);
     if (addressTaken(address)) throw new ImapAddressConflictError();
 
@@ -183,14 +191,14 @@ export class ImapProvider extends BaseProvider {
         domain,
       },
       provider: this.meta.name,
-      apiBase: domainDelivery(domain, account.delivery) === 'worker' ? 'worker://inbound' : `imap://${account.host}`,
+      apiBase: opts?.subdomain ? SMTP_BASE : domainDelivery(domain, account.delivery) === 'worker' ? 'worker://inbound' : `imap://${account.host}`,
     };
   }
 
   async getMessages(inbox: InboxData): Promise<Message[]> {
     const lease = assertImapInboxReadable(inbox);
     const address = canonicalImapAddress(inbox.address);
-    if (inboxDelivery(address) === 'worker') {
+    if (inboxDelivery(address, inbox.apiBase) === 'worker') {
       if (!lease) throw new MessageNotFoundError();
       return listInboundMessages(address, lease);
     }
@@ -208,7 +216,7 @@ export class ImapProvider extends BaseProvider {
   async getMessage(inbox: InboxData, messageId: string): Promise<MessageDetail> {
     const lease = assertImapInboxReadable(inbox);
     const address = canonicalImapAddress(inbox.address);
-    if (inboxDelivery(address) === 'worker') {
+    if (inboxDelivery(address, inbox.apiBase) === 'worker') {
       if (!lease) throw new MessageNotFoundError();
       const local = getInboundMessage(address, messageId);
       if (!local || !isMessageWithinInboxLifetime(local.receivedAt, lease)) throw new MessageNotFoundError();

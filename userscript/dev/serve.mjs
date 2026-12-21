@@ -33,7 +33,7 @@ const api = {
     { name: 'yyds', displayName: 'YYDS Mail', enabled: true, autoDispatch: true, features: { pollInbox: true }, rateStatus: { available: true } },
     { name: 'mailtm', displayName: 'Mail.tm', enabled: true, autoDispatch: true, features: { pollInbox: true }, rateStatus: { available: false, cooldownReason: '冷却中' } },
     { name: 'guerrillamail', displayName: 'Guerrilla Mail', enabled: false, autoDispatch: true, features: { pollInbox: true }, rateStatus: { available: true } },
-    { name: 'imap', displayName: 'IMAP 自有域名', enabled: true, autoDispatch: false, features: { pollInbox: true }, rateStatus: { available: true } },
+    { name: 'imap', displayName: '域名邮箱 / Worker · IMAP', enabled: true, autoDispatch: false, features: { pollInbox: true, subdomains: true }, rateStatus: { available: true } },
   ],
 };
 
@@ -85,7 +85,10 @@ async function handleApi(method, path, query, body) {
     const id = `ibx_${Math.random().toString(36).slice(2, 10)}`;
     const provider = body?.provider || 'outlook';
     const domain = provider === 'yyds' ? 'yyds.mail' : provider === 'imap' ? 'catch.example.net' : 'outlook.com';
-    const address = `kestrel.${Math.random().toString(36).slice(2, 7)}@${domain}`;
+    const mode = body?.subdomainMode;
+    const label = body?.subdomain || (mode === 'random' ? Math.random().toString(36).slice(2, 10)
+      : mode === 'dictionary' || (mode === 'mixed' && Math.random() < body.subdomainRatio) ? 'studio' : '');
+    const address = `kestrel.${Math.random().toString(36).slice(2, 7)}@${label ? label + '.' : ''}${domain}`;
     const expires = new Date(Date.now() + 864e5).toISOString();
     api.inboxes.set(id, { id, address, provider, target_service: body?.for ?? null, status: 'active', expires_at: expires });
     return [200, { id, address, provider, expiresAt: expires, features: {} }];

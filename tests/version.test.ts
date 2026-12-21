@@ -22,6 +22,20 @@ describe('application version reporting', () => {
     expect(await res.text()).toContain(`> Version: ${packageVersion} | Base URL: https://mail.example.test`);
   });
 
+  it('keeps Domain Mail creation and admin paths discoverable in both served guides', async () => {
+    for (const path of ['/v1/llms.txt', '/assets/views/docs.html']) {
+      const res = await app.request(path);
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      for (const field of ['subdomain', 'subdomainMode', 'subdomainRatio', 'subdomainReuse', 'subdomainMaxUses']) {
+        expect(text.includes(field), `${path}: ${field}`).toBe(true);
+      }
+      for (const action of ['status', 'preview', 'apply', 'verify', 'disable', 'detach', 'words']) {
+        expect(text.includes(`/api/imap/smtp/${action}`), `${path}: ${action}`).toBe(true);
+      }
+    }
+  });
+
   // AI-generated clients copy this response shape; stale keys make them miss a real code.
   it('documents the code fields returned by the extractor', async () => {
     const text = await (await app.request('/v1/llms.txt')).text();

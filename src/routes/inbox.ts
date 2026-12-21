@@ -20,6 +20,8 @@ import { errorMessage, httpStatus, ImapAddressConflictError, InvalidImapUsername
 import { parseClampedInt } from '../utils.js';
 import { getInboundMessage, INBOUND_MESSAGE_ID_PREFIX, listInboundMessages } from '../inbound-mail.js';
 
+import { SubdomainError } from '../subdomains.js';
+
 const log = createLogger('inbox-route');
 
 type AppContext = Context<AdminEnv>;
@@ -153,7 +155,7 @@ async function readProvider<T>(providerName: string, read: () => Promise<T>): Pr
 
 async function readMessages(providerName: string, provider: BaseProvider, row: InboxDataRow, purpose: 'list' | 'latest'): Promise<Message[]> {
   if (row.provider === PROVIDER.IMAP) {
-    const mode = inboxDelivery(row.address);
+    const mode = inboxDelivery(row.address, row.api_base);
     if (mode !== 'imap') {
       assertImapInboxReadable(rowToInboxData(row));
       const messages = listInboundMessages(row.address, row, purpose === 'latest');
@@ -171,7 +173,7 @@ async function readMessage(providerName: string, provider: BaseProvider, row: In
       if (!local) throw new MessageNotFoundError();
       return local;
     }
-    if (inboxDelivery(row.address) === 'worker') throw new MessageNotFoundError();
+    if (inboxDelivery(row.address, row.api_base) === 'worker') throw new MessageNotFoundError();
   }
   return readProvider(providerName, () => provider.getMessage(rowToInboxData(row), messageId));
 }
@@ -215,6 +217,10 @@ inboxRoutes.post('/inbox', async (c) => {
       provider: body.provider,
       domain: body.domain,
       subdomain: body.subdomain,
+      subdomainMode: body.subdomainMode,
+      subdomainReuse: body.subdomainReuse,
+      subdomainMaxUses: body.subdomainMaxUses,
+      subdomainRatio: body.subdomainRatio,
       ...(Object.hasOwn(body, 'username') ? { username: body.username } : {}),
       account: body.account,
       alias: body.alias === true,
@@ -225,6 +231,7 @@ inboxRoutes.post('/inbox', async (c) => {
     logActivity('green', `Created inbox ${result.address} (${result.provider}${body.for ? ', ' + body.for : ''})`);
     return c.json(result, 201);
   } catch (e) {
+    if (e instanceof SubdomainError) return c.json({ error: e.message }, e.status);
     if (e instanceof ImapAddressConflictError) return c.json({ error: e.message }, 409);
     if (e instanceof InvalidImapUsernameError) return c.json({ error: e.message }, 400);
     const msg = errorMessage(e);

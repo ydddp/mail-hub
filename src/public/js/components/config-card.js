@@ -110,6 +110,12 @@ function syncCardTabs(panel, animate) {
   const ind = panel.querySelector('.card-tab-ind');
   const btn = panel.querySelector('.card-tab[aria-selected="true"]');
   if (!ind || !btn) return;
+  // A row shortcut or a resize can select a tab outside the horizontal viewport.
+  const tabs = btn.parentElement;
+  if (btn.offsetLeft < tabs.scrollLeft) tabs.scrollLeft = btn.offsetLeft;
+  else if (btn.offsetLeft + btn.offsetWidth > tabs.scrollLeft + tabs.clientWidth) {
+    tabs.scrollLeft = btn.offsetLeft + btn.offsetWidth - tabs.clientWidth;
+  }
   // The label's offsetParent is .card-tabs (the button is not positioned).
   const label = btn.querySelector('.card-tab-label') || btn;
   const to = { transform: `translateX(${label.offsetLeft}px)`, width: `${label.offsetWidth}px` };

@@ -29,6 +29,9 @@ export interface InboundMailMetadata {
   envelopeFrom?: string;
   envelopeTo: string;
   sourceMessageId?: string;
+  smtpLeaseId?: string;
+  // Validate the same lease again after asynchronous MIME parsing and immediately before INSERT.
+  acceptRecipient?: (recipient: string) => boolean;
 }
 
 interface StoredInboundMessage {
@@ -89,7 +92,8 @@ export async function ingestInboundMail(raw: Uint8Array, metadata: InboundMailMe
   const recipient = canonicalRecipient(metadata.envelopeTo);
   const parsed = await PostalMime.parse(raw);
   const headers = parsed.headers as unknown;
-  const sourceMessageId = cleanHeader(metadata.sourceMessageId || headerValue(headers, 'message-id'));
+  const messageId = cleanHeader(metadata.sourceMessageId || headerValue(headers, 'message-id'));
+  const sourceMessageId = metadata.smtpLeaseId && messageId ? `smtp:${metadata.smtpLeaseId}:${messageId}` : messageId;
   const from = addressValue(parsed.from) || cleanHeader(metadata.envelopeFrom, 320);
   const subject = cleanHeader(parsed.subject);
   const text = typeof parsed.text === 'string' ? parsed.text : '';
@@ -98,6 +102,7 @@ export async function ingestInboundMail(raw: Uint8Array, metadata: InboundMailMe
   const received = receivedAt(parsed.date || headerValue(headers, 'date'));
   const db = getDb();
 
+  if (metadata.acceptRecipient && !metadata.acceptRecipient(recipient)) throw new Error('Recipient lease changed');
   const inserted = db.prepare(`
     INSERT OR IGNORE INTO inbound_messages
       (id, source_message_id, recipient, from_address, subject, excerpt, text, html, received_at)

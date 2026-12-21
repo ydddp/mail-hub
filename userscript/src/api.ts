@@ -104,7 +104,7 @@ export interface ProviderSummary {
   enabled: boolean;
   autoDispatch: boolean;
   tier: 'free' | 'paid';
-  features: { pollInbox: boolean };
+  features: { pollInbox: boolean; subdomains?: boolean };
   rateStatus: ProviderRateStatus;
 }
 
@@ -170,11 +170,45 @@ export interface ReportResult {
   action?: string;
 }
 
+export interface DomainMailChoice {
+  mode: 'none' | 'dictionary' | 'random' | 'mixed' | 'custom';
+  /** Empty means the server may choose any active parent domain. */
+  domain?: string;
+  percent?: number;
+  label?: string;
+  /** One by default; an explicitly empty field allows unlimited reuse. */
+  maxUses?: string;
+}
+
+function domainMailFields(choice: DomainMailChoice) {
+  const { mode, percent = 50, maxUses = '1' } = choice;
+  const domain = choice.domain?.trim().toLowerCase() ?? '';
+  if (mode === 'none') return domain ? { domain } : {};
+  const label = choice.label?.trim().toLowerCase() ?? '';
+  if (mode === 'custom' && (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label) || label.startsWith('xn--'))) {
+    throw new ApiError('invalid', t('domain.badLabel'));
+  }
+  if (mode === 'mixed' && (!Number.isFinite(percent) || percent < 0 || percent > 100)) {
+    throw new ApiError('invalid', t('domain.badRatio'));
+  }
+  if (maxUses !== '' && (!/^[1-9]\d*$/.test(maxUses) || !Number.isSafeInteger(Number(maxUses)))) {
+    throw new ApiError('invalid', t('domain.badLimit'));
+  }
+  return {
+    ...(domain ? { domain } : {}),
+    ...(mode === 'custom' ? { subdomain: label } : { subdomainMode: mode }),
+    ...(mode === 'mixed' ? { subdomainRatio: percent / 100 } : {}),
+    ...(maxUses !== '1' ? { subdomainReuse: true } : {}),
+    ...(maxUses && maxUses !== '1' ? { subdomainMaxUses: Number(maxUses) } : {}),
+  };
+}
+
 export interface CreateInboxInput {
   /** Already resolved service identifier; re-normalized before it is sent. */
   service: string;
   /** `null` means "自动分配 · 按服务顺序" and must not be sent as a field. */
   provider: string | null;
+  domainMail?: DomainMailChoice;
 }
 
 export interface WaitForCodeInput {
@@ -183,8 +217,15 @@ export interface WaitForCodeInput {
   exclude: string[];
 }
 
+export interface ProviderDomains {
+  provider: string;
+  domainMode: string;
+  domains: string[];
+}
+
 export interface ApiClient {
   listProviders(): Promise<ProviderSummary[]>;
+  listProviderDomains(provider: string): Promise<ProviderDomains>;
   createInbox(input: CreateInboxInput): Promise<CreatedInbox>;
   getInbox(id: string): Promise<InboxStatus>;
   findInboxes(service: string): Promise<InboxRow[]>;
@@ -193,6 +234,7 @@ export interface ApiClient {
   getMessage(inboxId: string, messageId: string): Promise<MessageDetail>;
   reportSuccess(inboxId: string, service: string): Promise<ReportResult>;
   reportDiscard(inboxId: string, service: string): Promise<ReportResult>;
+  reportFailure(inboxId: string, service: string): Promise<ReportResult>;
   closeInbox(inboxId: string): Promise<ReportResult>;
 }
 
@@ -315,6 +357,19 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     return { status: response.status, payload, headers: response.headers };
   }
 
+  async function report(inboxId: string, service: string, outcome: ReportOutcome): Promise<ReportResult> {
+    const normalized = normalizeService(service);
+    if (!normalized) throw new ApiError('invalid', t('err.badService'));
+    const { payload } = await request(
+      'POST', endpoint(`/api/inbox/${encodeURIComponent(inboxId)}/report`),
+      { ...(outcome === 'success' ? { success: true } : { outcome }), service: normalized },
+      options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    );
+    const record = asRecord(payload);
+    if (record?.ok !== true) throw new ApiError('protocol', t('note.reportUnknown'));
+    return { ok: true, action: typeof record.action === 'string' ? record.action : undefined };
+  }
+
   return {
     async listProviders() {
       const { payload } = await request('GET', endpoint('/api/providers'), undefined, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -331,7 +386,7 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
           enabled: record.enabled !== false,
           autoDispatch: record.autoDispatch !== false,
           tier: record.tier === 'paid' ? 'paid' : 'free',
-          features: { pollInbox: features?.pollInbox === true },
+          features: { pollInbox: features?.pollInbox === true, subdomains: features?.subdomains === true },
           rateStatus: {
             available: rate?.available !== false,
             nextAvailableAt: typeof rate?.nextAvailableAt === 'string' ? rate.nextAvailableAt : null,
@@ -341,12 +396,29 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       });
     },
 
+    async listProviderDomains(provider) {
+      const { payload } = await request(
+        'GET', endpoint(`/api/providers/${encodeURIComponent(provider)}/domains`), undefined, options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      );
+      const record = asRecord(payload);
+      const domains = record?.domains;
+      if (!record || !Array.isArray(domains) || !domains.every((domain): domain is string => typeof domain === 'string')) {
+        throw new ApiError('protocol', '提供商域名列表格式不符合预期');
+      }
+      return {
+        provider: typeof record.provider === 'string' ? record.provider : provider,
+        domainMode: typeof record.domainMode === 'string' ? record.domainMode : 'preselect',
+        domains,
+      };
+    },
+
     async createInbox(input) {
       const service = normalizeService(input.service);
       if (!service) throw new ApiError('invalid', t('err.badService'));
 
       const body: Record<string, unknown> = { for: service, needPolling: true };
       if (input.provider) body.provider = input.provider;
+      if (input.provider === 'imap' && input.domainMail) Object.assign(body, domainMailFields(input.domainMail));
 
       const { payload } = await request(
         'POST', endpoint('/api/inbox'), body, options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -486,31 +558,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       };
     },
 
-    async reportSuccess(inboxId, service) {
-      const normalized = normalizeService(service);
-      if (!normalized) throw new ApiError('invalid', t('err.badService'));
-      const { payload } = await request(
-        'POST',
-        endpoint(`/api/inbox/${encodeURIComponent(inboxId)}/report`),
-        { success: true, service: normalized },
-        options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      );
-      const record = asRecord(payload);
-      return { ok: record?.ok !== false, action: typeof record?.action === 'string' ? record.action : undefined };
-    },
-
-    async reportDiscard(inboxId, service) {
-      const normalized = normalizeService(service);
-      if (!normalized) throw new ApiError('invalid', t('err.badService'));
-      const { payload } = await request(
-        'POST',
-        endpoint(`/api/inbox/${encodeURIComponent(inboxId)}/report`),
-        { outcome: 'discard', service: normalized },
-        options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      );
-      const record = asRecord(payload);
-      return { ok: record?.ok !== false, action: typeof record?.action === 'string' ? record.action : undefined };
-    },
+    reportSuccess: (id, service) => report(id, service, 'success'),
+    reportDiscard: (id, service) => report(id, service, 'discard'),
+    reportFailure: (id, service) => report(id, service, 'fail'),
 
     async closeInbox(inboxId) {
       const { payload } = await request(

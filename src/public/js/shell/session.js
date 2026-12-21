@@ -4,6 +4,7 @@ import { applyLang, t } from '../core/i18n.js';
 import { API } from '../core/util.js';
 import { clearCodeSession } from '../views/inboxes.js';
 import { resetWorkerSetup } from '../views/worker-setup.js';
+import { resetSmtp } from '../views/smtp-setup.js';
 import { closeMobileMore, refreshMobileMoreChrome, refreshNavLabels } from './navigation.js';
 import { loadDashboard } from '../views/dashboard.js';
 // ─── Login / Logout ───
@@ -40,6 +41,7 @@ async function doLogin(event) {
 function doLogout() {
   const hadSession = localStorage.getItem('token') !== null;
   resetWorkerSetup();
+  resetSmtp();
   clearCodeSession();
   stopPoolJobPolling();
   localStorage.removeItem('token');

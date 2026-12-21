@@ -41,6 +41,7 @@ function fakeClient(recorded: Recorded, created: CreatedInbox = {
 }): ApiClient {
   return {
     listProviders: async () => PROVIDERS,
+    listProviderDomains: async () => ({ provider: 'imap', domainMode: 'preselect', domains: [] }),
     createInbox: async (input) => {
       recorded.createBody = { ...input } as Record<string, unknown>;
       return created;
@@ -62,6 +63,10 @@ function fakeClient(recorded: Recorded, created: CreatedInbox = {
       recorded.reportBody = { id, service };
       recorded.reportUrl = `/api/inbox/${id}/report`;
       return { ok: true };
+    },
+    reportFailure: async (id, service): Promise<ReportResult> => {
+      recorded.reportBody = { id, service, outcome: 'fail' };
+      return { ok: true, action: 'fail_recorded' };
     },
     reportDiscard: async (id, service): Promise<ReportResult> => {
       recorded.reportBody = { id, service, outcome: 'discard' };
@@ -627,6 +632,32 @@ describe('two tabs sharing one connection', () => {
     expect(result).toMatchObject({ action: 'already_reported' });
     expect(tabB!.state.reported).toBe(true);
     expect(calls.report).toBe(1);
+  });
+
+  it('keeps Domain Mail options at creation and reports failure once for the original site', async () => {
+    const recorded: Recorded = { createBody: null, reportBody: null, reportUrl: null };
+    const session = newSession(recorded);
+    const domainMail = { mode: 'mixed', percent: 65 } as const;
+    await session.createInbox({ service: 'discord.com', provider: 'imap', domainMail });
+    expect(recorded.createBody).toMatchObject({ domainMail });
+    session.notePage({ url: 'https://other.example', service: 'other.example' });
+    const [first, duplicate] = await Promise.all([session.reportOutcome('fail'), session.reportSuccess()]);
+    expect(first.action).toBe('fail_recorded');
+    expect(duplicate.action).toBe('in_flight');
+    expect(recorded.reportBody).toEqual({ id: 'inbox-1', service: 'discord.com', outcome: 'fail' });
+    expect((await session.reportDiscard()).action).toBe('already_reported');
+  });
+
+  it('does not close or resend after an unconfirmed failure report', async () => {
+    const recorded: Recorded = { createBody: null, reportBody: null, reportUrl: null };
+    const { calls, client } = counting(recorded);
+    const session = sessionWith({ ...client, reportFailure: async () => { throw new ApiError('timeout', 'timeout'); } });
+    await session.createInbox({ service: 'discord.com', provider: null });
+    await expect(session.reportOutcome('fail')).rejects.toMatchObject({ kind: 'timeout' });
+    expect(await session.finishSuccessfully()).toEqual({ reported: false, closed: false });
+    expect(session.state.phase).toBe('report-unknown');
+    expect(calls.close).toBe(0);
+    expect(calls.report).toBe(0);
   });
 
   it('reportDiscard sends outcome discard against the frozen service and prevents duplicate reporting', async () => {

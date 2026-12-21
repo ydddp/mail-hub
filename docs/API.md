@@ -72,7 +72,7 @@ Response 200:
 ```json
 {
   "status": "ok",
-  "version": "0.18.0",
+  "version": "0.18.3",
   "startedAt": "2025-01-01T00:00:00Z",
   "uptime": 3600,
   "db": "connected"
@@ -98,7 +98,6 @@ Create a new temporary inbox.
   "for": "twitter.com",       // ⚠️ REQUIRED — target service domain
   "provider": "mailtm",       // optional: force specific provider
   "domain": "example.com",    // optional: request a specific email domain
-  "subdomain": "team-a",      // optional: wildcard child domain prefix (YYDS only)
   "username": "customuser",   // optional: custom username
   "account": "me@icloud.com", // optional: which pooled account to draw from (iCloud only)
   "alias": true,              // optional: ask for a sub-address (see below)
@@ -106,6 +105,27 @@ Create a new temporary inbox.
   "needPolling": true         // optional: require polling support (default: true)
 }
 ```
+
+**Domain Mail subdomains** — leave these fields out for the original root flow. Use an existing parent domain with verified SMTP delivery. Replace `for` with the actual target service domain.
+
+```json
+{
+  "for": "twitter.com",
+  "provider": "imap",
+  "domain": "example.com",
+  "subdomainMode": "mixed",
+  "subdomainRatio": 0.7,
+  "subdomainReuse": true,
+  "subdomainMaxUses": 5
+}
+```
+
+- `subdomainMode`: `none` (root), `dictionary` (shared dictionary), `random` (8 lowercase letters/digits) or `mixed`. Only `mixed` accepts `subdomainRatio`: probability of a dictionary child, 0–1, default 0.5. The other branch uses the root.
+- Alternatively pass `subdomain: "team-a"` **instead of** the mode, e.g. `alex@team-a.example.com`. One ASCII DNS label, no dots. Use `provider: "yyds"` explicitly for the existing YYDS wildcard API; its semantics are unchanged.
+- `subdomainReuse` defaults to false. With true, `subdomainMaxUses` optionally limits successful allocations per parent + label across all tenants and services, including closed or purged inboxes. It is not a concurrency limit. Reusing an active full address is always forbidden.
+- Invalid combinations return 400. A requested child never silently becomes a root or a different provider. No eligible SMTP parent, DNS mismatch, exhausted labels or address conflict return 409. Inbox reads, codes, ownership and closure use the standard endpoints.
+
+See [SMTP subdomains](#smtp-subdomains) for administrator setup and the shared dictionary.
 
 **`alias`** — request a sub-address instead of the provider's plain address. The
 tag is generated server-side; callers do not supply it. Honored only by
@@ -1845,6 +1865,21 @@ trim behavior. Empty or whitespace-only stored addresses return the fixed
 Shared IMAP reads, including iCloud and Outlook aliases, reject an explicitly
 empty recipient scope; administrator reads that omit the scope remain available.
 
+### SMTP subdomains
+
+Use **Domain Mail → Subdomains** for an existing parent domain. Run the [standalone SMTP gateway](../openspec/changes/domain-mail-smtp/proposal.md) separately. Root MX and Worker/IMAP delivery do not change. Set `API_SECRET` and use an administrator Bearer token over HTTPS. Never log request bodies or put tokens in URLs.
+
+| Method | Path | Request and result |
+|---|---|---|
+| GET | `/api/imap/smtp/status` | `gateway` (heartbeat, MX, today's UTC count) and `domains` (pending, enabled, verified and managed state). |
+| POST | `/api/imap/smtp/preview` | `{domain, token?}` checks the plan without writes. Omit the Cloudflare token for manual DNS. Otherwise scope it to Zone Read and DNS Edit for this zone. |
+| POST | `/api/imap/smtp/apply` | Repeat the preview input plus the returned `confirmation` after approval. Rechecks the plan; may create a wildcard MX, never enables issuance by itself. For manual DNS, configure `*.<domain> MX 10 <gateway MX>` before verification. |
+| POST | `/api/imap/smtp/verify` | `{domain}` checks the gateway and MX. Send a test message to the returned `address` within 15 minutes, then repeat until `enabled: true`. |
+| POST | `/api/imap/smtp/disable` | `{domain, confirm:true}` pauses issuance, not delivery to live inboxes. |
+| POST | `/api/imap/smtp/detach` | After disabling and draining leases: `{domain, confirm:true, token?}`. Only unchanged MX records created by Mail Hub are removed, with a fresh token. Manual or reused records stay in DNS. |
+| GET | `/api/imap/smtp/words` | Global `words` list and `preview` labels. |
+| POST | `/api/imap/smtp/words` | One operation: `{"add":["northwind"]}`, `{"word":"northwind","enabled":false}` or `{"remove":"northwind"}`. Only custom words can be removed. |
+
 ### Cloudflare Email Worker setup
 
 The existing inbox API still takes `provider: "imap"`. For `delivery: "worker"` the SMTP envelope recipient, not To/Cc, selects the mailbox. Server arrival time determines the lease. Empty results, details and long polling never open IMAP. Message IDs are opaque.
@@ -2284,7 +2319,7 @@ return `422 {"error":"Backup verification failed"}` without native file details.
 **Response 200**:
 ```json
 {
-  "version": "0.18.0",
+  "version": "0.18.3",
   "uptime": 3600,
   "dbPath": "/app/data/mail.db",
   "dbSize": 1258291,
@@ -2300,8 +2335,8 @@ Queries the Mail Hub GitHub repository for the highest stable `vX.Y.Z` tag and c
 **Response 200**:
 ```json
 {
-  "currentVersion": "0.18.0",
-  "latestVersion": "0.15.0",
+  "currentVersion": "0.18.3",
+  "latestVersion": "0.18.2",
   "updateAvailable": false,
   "checkedAt": "2026-07-17T00:00:00.000Z",
   "source": "github-api"
