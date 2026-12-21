@@ -42,9 +42,11 @@ security-hardening, observability-instrumentation, doubt-driven-review, code-rev
 
 上述示例中，70% 概率使用词典子域名，30% 选择根域；每个标签累计最多发放 5 次。`for` 换成实际目标域名。复用限制是调用方本次请求的约束，不是全局锁。既有调用不传新参数时仍按原方式调度。YYDS 指定标签请显式传 `provider: "yyds"`。
 
-## 网关运行约定（未部署）
+## 网关运行约定
 
 - 构建后分别运行 Mail Hub 与 `npm run smtp`。网关使用独立低权限账号，只传以下必要环境变量，不读取主服务的 `.env`、业务库或 Cloudflare Token。主服务必须设置 `API_SECRET` 才能使用配置向导。
+- Docker Compose 已提供 `mail-hub-smtp` profile：`docker compose --profile smtp up -d` 会用同一镜像启动独立网关容器，将容器内 `2525` 映射到宿主 `25`；Docker 部署不需要 systemd。单独运行主服务容器不会启动 SMTP 网关。
+- 非 Docker 部署可用 systemd、supervisor 或其他进程管理器托管 `npm run smtp`；systemd 不是程序的硬依赖，关键是网关必须常驻且能访问主服务。
 - 两端：`SMTP_GATEWAY_SECRET`，独立生成的高熵密钥，至少 32 字符，不能复用管理员或 Worker 密钥。不要写到仓库。反代限制 `/internal/smtp/*` 仅网关可访问，不能把内部密钥注入公网请求。
 - 网关：`SMTP_MX` 是已解析到收信服务器的 DNS-only 主机名（例 `mx.example.net`）。`SMTP_HUB_ORIGIN` 默认 `http://127.0.0.1:3100`，非回环必须 HTTPS。`SMTP_HOST` 和 `SMTP_PORT` 默认 `127.0.0.1:2525`。真正对外收信需要另行授权、准备公网 TCP 25 到网关的转接与防火墙策略。配置 `SMTP_TLS_KEY`、`SMTP_TLS_CERT` 文件路径后提供 STARTTLS；没配时不宣传 TLS。
 - 每 30 秒上报心跳；超过 90 秒或 MX 不匹配不发新子域名。每次分配核对实际标签 MX；自动方式还会跳过预检时已有具体记录的标签。手动方式只查公开 MX，不能列举 DNS 全区，需自行核对其他通配记录。自动方式不会替用户创建网关主机的 A/AAAA，也不会创建或删除根域记录。

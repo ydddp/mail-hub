@@ -9,4 +9,24 @@ services:
       - ./data:/app/data
     environment:
       - API_SECRET=${API_SECRET}
+      - SMTP_GATEWAY_SECRET=${SMTP_GATEWAY_SECRET:-}
+    restart: unless-stopped
+
+  # Enable with: docker compose --profile smtp up -d
+  # This is the standalone SMTP process; it is intentionally separate from Mail Hub.
+  mail-hub-smtp:
+    profiles: [smtp]
+    image: ghcr.io/ydddp/mail-hub:latest
+    command: ["node", "dist/smtp-gateway.js"]
+    depends_on:
+      - mail-hub
+    ports:
+      - "25:2525"
+    environment:
+      - SMTP_HUB_ORIGIN=http://mail-hub:3100
+      - SMTP_GATEWAY_SECRET=${SMTP_GATEWAY_SECRET}
+      - SMTP_MX=${SMTP_MX}
+      - SMTP_HOST=0.0.0.0
+      - SMTP_PORT=2525
+    user: "node"
     restart: unless-stopped

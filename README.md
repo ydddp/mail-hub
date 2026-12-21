@@ -23,7 +23,7 @@
 
 ## 快速开始
 
-### Docker Compose（推荐）
+### Docker Compose（基础功能）
 
 ```bash
 git clone https://github.com/ydddp/mail-hub.git
@@ -33,6 +33,21 @@ docker compose up -d
 ```
 
 浏览器打开 `http://localhost:3100`，用 `.env` 中设置的 `API_SECRET` 登录。
+
+上面的命令只启动主 Mail Hub。**如果要启用子域名收信，完整部署必须再启动独立 SMTP 网关**；推荐在首次启动时就先在 `.env` 中加入独立密钥和 DNS-only 的公网 MX 主机名：
+
+```dotenv
+SMTP_GATEWAY_SECRET=用 openssl rand -hex 32 生成的值
+SMTP_MX=mx.example.com
+```
+
+然后同时启动 Mail Hub 和独立 SMTP 容器：
+
+```bash
+docker compose --profile smtp up -d
+```
+
+这会使用同一个 Mail Hub 镜像启动两个容器：主服务监听 `3100`，SMTP 网关监听容器内的 `2525` 并映射到宿主机 `25`。**不需要 systemd**，但宿主机仍必须允许 TCP25，且需要自己把 `SMTP_MX` 的 A/AAAA 记录指向这台机器；管理台向导只负责域名级通配 MX、探针和验收，不会替你开云防火墙或创建这条基础 DNS 记录。
 
 ### Docker
 

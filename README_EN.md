@@ -22,7 +22,7 @@ Multi-provider temporary email aggregation — unified API across 10+ email prov
 
 ## Quick Start
 
-### Docker Compose (Recommended)
+### Docker Compose (basic features)
 
 ```bash
 git clone https://github.com/ydddp/mail-hub.git
@@ -32,6 +32,21 @@ docker compose up -d
 ```
 
 Open `http://localhost:3100` and log in with the `API_SECRET` from your `.env`.
+
+The command above starts only the main Mail Hub container. **A complete subdomain-mail deployment must also start the standalone SMTP gateway**; add an independent gateway secret and a DNS-only public MX hostname to `.env` before the first start:
+
+```dotenv
+SMTP_GATEWAY_SECRET=generate-with-openssl-rand-hex-32
+SMTP_MX=mx.example.com
+```
+
+Then start Mail Hub and its standalone SMTP container together:
+
+```bash
+docker compose --profile smtp up -d
+```
+
+This uses the same Mail Hub image for two containers: the main service listens on `3100`, while the SMTP gateway listens on container port `2525` and is published on host port `25`. **systemd is not required** for Docker deployments. The host still needs inbound TCP25, and you must point the `SMTP_MX` A/AAAA record at it. The admin wizard handles per-domain wildcard MX setup, probing and verification; it does not open cloud firewalls or create the base DNS record for the gateway host.
 
 ### Docker
 

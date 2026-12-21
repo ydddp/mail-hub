@@ -72,7 +72,7 @@ Response 200:
 ```json
 {
   "status": "ok",
-  "version": "0.18.3",
+  "version": "0.18.4",
   "startedAt": "2025-01-01T00:00:00Z",
   "uptime": 3600,
   "db": "connected"
@@ -2319,7 +2319,7 @@ return `422 {"error":"Backup verification failed"}` without native file details.
 **Response 200**:
 ```json
 {
-  "version": "0.18.3",
+  "version": "0.18.4",
   "uptime": 3600,
   "dbPath": "/app/data/mail.db",
   "dbSize": 1258291,
@@ -2335,8 +2335,8 @@ Queries the Mail Hub GitHub repository for the highest stable `vX.Y.Z` tag and c
 **Response 200**:
 ```json
 {
-  "currentVersion": "0.18.3",
-  "latestVersion": "0.18.2",
+  "currentVersion": "0.18.4",
+  "latestVersion": "0.18.3",
   "updateAvailable": false,
   "checkedAt": "2026-07-17T00:00:00.000Z",
   "source": "github-api"
