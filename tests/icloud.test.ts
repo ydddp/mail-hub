@@ -164,6 +164,18 @@ describe('IcloudProvider pool', () => {
     expect(row.use_count).toBe(1);
   });
 
+  // 防止在用的 iCloud 地址被再次分配，导致两个收件箱读到同一封邮件。
+  it('refuses a second lease when the only iCloud address is still assigned', async () => {
+    seedAccount();
+    seedAddress('held@icloud.com');
+    const provider = new IcloudProvider();
+    await provider.createInbox({ inboxId: 'first' });
+
+    await expect(provider.createInbox({ inboxId: 'second' })).rejects.toThrow(/no free iCloud address/i);
+    expect(getDb().prepare('SELECT state, assigned_inbox_id, use_count FROM icloud_addresses').get())
+      .toEqual({ state: 'assigned', assigned_inbox_id: 'first', use_count: 1 });
+  });
+
   it('never hands the same address to two concurrent callers', async () => {
     seedAccount();
     seedAddress('a@icloud.com');

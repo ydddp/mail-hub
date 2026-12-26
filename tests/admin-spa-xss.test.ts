@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { spaSource } from './helpers/spa-source.js';
 
@@ -52,6 +54,19 @@ function addActivityCalls(): string[][] {
 }
 
 describe('admin SPA HTML injection boundaries', () => {
+  // 防止名称中的引号提前闭合 HTML 属性，导致后台执行注入的脚本。
+  it('escapes both quote types in attributes and preserves the quoted JS argument', () => {
+    // jsArg is private; run the real helpers without loading the browser-only imports.
+    const util = readFileSync('src/public/js/core/util.js', 'utf8').replace(/^(?:import|export) .*$/gm, '');
+    const label = `"O'Brien" &quot;`;
+    const [attr, arg] = runInNewContext(`${util}\n[escAttr(label), jsArg(label)]`, { label });
+    const decode = (s: string) => s.replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&');
+    expect.soft(attr).not.toMatch(/["']/);
+    expect.soft(arg).not.toMatch(/["']/);
+    expect(decode(attr)).toBe(label);
+    expect(JSON.parse(decode(arg))).toBe(label);
+  });
+
   it('does not use the text-only escaper in an HTML attribute interpolation', () => {
     const unsafeAttributes = [
       ...source.matchAll(/\b[\w:-]+\s*=\s*(["'])\$\{esc\(/g),
