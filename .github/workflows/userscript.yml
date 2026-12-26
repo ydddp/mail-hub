@@ -57,9 +57,10 @@ jobs:
             exit 1
           fi
 
-      # --omit=optional as in the Dockerfile: keeps keytar from compiling;
-      # esbuild's install script fetches its binary itself.
-      - run: npm ci --omit=optional
+      # Full install: Vitest/Vite need the platform-specific Rolldown binary.
+      - run: npm ci
+
+      - run: npm test
 
       - run: npm run build:userscript
 
