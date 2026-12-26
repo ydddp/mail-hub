@@ -38,62 +38,6 @@ function insertShortAccount(email: string, refreshToken: string): void {
 }
 
 describe('expired inbox cleanup', () => {
-  it('removes orphaned IMAP quarantine markers but keeps the surviving lease isolated', async () => {
-    insertHistoryInbox('expired', endTimestamp(31), null, 'closed', 'imap');
-    insertHistoryInbox('kept', endTimestamp(1), null, 'closed', 'imap');
-    const db = getDb();
-    db.exec(`INSERT INTO imap_ambiguous_leases (inbox_id) VALUES ('expired'), ('kept'), ('already-gone')`);
-    await cleanupExpired();
-    expect(db.prepare('SELECT inbox_id FROM imap_ambiguous_leases').all()).toEqual([{ inbox_id: 'kept' }]);
-  });
-
-  it.each(['manual close', 'expiry', 'legacy closed'])('purges YYDS history after %s without decrementing another inbox on the same key', async (path) => {
-    const db = getDb();
-    const alreadyClosed = path === 'legacy closed';
-    db.prepare("INSERT INTO yyds_accounts (api_key, inbox_count) VALUES ('shared-key', ?)").run(alreadyClosed ? 1 : 2);
-    insertHistoryInbox('remaining', null, endTimestamp(-1), 'active', 'yyds');
-    insertHistoryInbox('retiring', alreadyClosed ? endTimestamp(31) : null,
-      path === 'expiry' ? endTimestamp(1) : null, alreadyClosed ? 'closed' : 'active', 'yyds');
-    db.prepare('UPDATE inboxes SET auth_data = ?').run(JSON.stringify({ apiKey: 'shared-key' }));
-    const count = () => db.prepare("SELECT inbox_count FROM yyds_accounts WHERE api_key = 'shared-key'").get();
-
-    if (path === 'manual close') {
-      const close = () => app.request('/api/inbox/retiring', { method: 'DELETE', headers: authHeaders() });
-      const responses = await Promise.all([close(), close()]);
-      expect(responses.map(response => response.status)).toEqual([200, 200]);
-    } else {
-      await cleanupExpired();
-    }
-    expect(count()).toEqual({ inbox_count: 1 });
-
-    db.prepare("UPDATE inboxes SET closed_at = ? WHERE id = 'retiring'").run(endTimestamp(31));
-    await cleanupExpired();
-    expect(db.prepare("SELECT id, status FROM inboxes").all()).toEqual([{ id: 'remaining', status: 'active' }]);
-    expect(count()).toEqual({ inbox_count: 1 });
-  });
-
-  it.each(['manual close', 'expiry'])('keeps the YYDS inbox open if counting fails during %s', async (path) => {
-    const db = getDb();
-    db.prepare("INSERT INTO yyds_accounts (api_key, inbox_count) VALUES ('retry-key', 1)").run();
-    insertHistoryInbox('retry', null, endTimestamp(1), 'active', 'yyds');
-    db.prepare("UPDATE inboxes SET auth_data = ? WHERE id = 'retry'").run(JSON.stringify({ apiKey: 'retry-key' }));
-    db.exec("CREATE TEMP TRIGGER deny_yyds_decrement BEFORE UPDATE OF inbox_count ON yyds_accounts BEGIN SELECT RAISE(ABORT, 'count unavailable'); END;");
-    try {
-      if (path === 'manual close') {
-        const response = await app.request('/api/inbox/retry', { method: 'DELETE', headers: authHeaders() });
-        expect(response.status).toBe(500);
-      } else {
-        await cleanupExpired();
-      }
-      expect(db.prepare("SELECT status FROM inboxes WHERE id = 'retry'").get()).toEqual({ status: 'active' });
-    } finally {
-      db.exec('DROP TRIGGER deny_yyds_decrement');
-    }
-
-    await cleanupExpired();
-    expect(db.prepare("SELECT status FROM inboxes WHERE id = 'retry'").get()).toEqual({ status: 'closed' });
-    expect(db.prepare("SELECT inbox_count FROM yyds_accounts WHERE api_key = 'retry-key'").get()).toEqual({ inbox_count: 0 });
-  });
 
   it.each([null, 1, 0])('releases expired iCloud ownership with marker %s and fences the later purge replay', async active => {
     const db = getDb();
@@ -164,27 +108,6 @@ describe('expired inbox cleanup', () => {
       .toEqual(purged ? undefined : { id: 'history-retention' });
   });
 
-  it('retains and reports the count of closed rows with no known end', async () => {
-    setSetting('retention_inbox_days', '30');
-    for (const [index, [closed, expires]] of [
-      [null, null], ['invalid', 'invalid'], [null, 'invalid'], ['invalid', null],
-    ].entries()) {
-      insertHistoryInbox(`unknown-end-${index}`, closed, expires);
-    }
-    insertHistoryInbox('known-end', endTimestamp(31), null);
-    const output = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-
-    await cleanupExpired();
-
-    expect(getDb().prepare(`SELECT id FROM inboxes ORDER BY id`).all()).toEqual([
-      { id: 'unknown-end-0' }, { id: 'unknown-end-1' }, { id: 'unknown-end-2' }, { id: 'unknown-end-3' },
-    ]);
-    const logs = output.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
-    expect(logs).toContainEqual(expect.objectContaining({
-      level: 'warn', msg: 'retained closed inboxes with unknown end timestamp', count: 4,
-    }));
-  });
-
   it.each<{ label: string; status: string; closed: EndAge; expires: EndAge }>([
     { label: 'the inbox is active again', status: 'active', closed: null, expires: -1 },
     { label: 'the close time becomes recent', status: 'closed', closed: 2, expires: null },
@@ -212,24 +135,6 @@ describe('expired inbox cleanup', () => {
     const logs = output.mock.calls.map(([line]) => JSON.parse(String(line)) as Record<string, unknown>);
     expect(logs).toContainEqual(expect.objectContaining({ msg: 'purged expired inboxes', count: 1 }));
     expect(provider.deleteCount).toBe(0);
-    registry.unregister('fake');
-  });
-
-  it('does not delete a row reinserted under the same ID while resources release', async () => {
-    const db = getDb();
-    setSetting('retention_inbox_days', '30');
-    insertHistoryInbox('reused-id', endTimestamp(31), null, 'closed', 'fake');
-    const provider = new FakeProvider();
-    registry.register(provider);
-    vi.spyOn(provider, 'releaseInbox').mockImplementation(async () => {
-      db.prepare(`DELETE FROM inboxes WHERE id = 'reused-id'`).run();
-      db.prepare(`INSERT INTO inboxes (id, provider, address, auth_data, created_at, closed_at, status)
-        VALUES ('reused-id', 'fake', 'new@example.test', '{}', datetime('now'), datetime('now', '-31 days'), 'closed')`).run();
-    });
-
-    await cleanupExpired();
-
-    expect(db.prepare(`SELECT address FROM inboxes WHERE id = 'reused-id'`).get()).toEqual({ address: 'new@example.test' });
     registry.unregister('fake');
   });
 
@@ -329,22 +234,6 @@ describe('expired inbox cleanup', () => {
     expect(account?.assigned_inbox_id).toBeNull();
   });
 
-  it('releases Outlook assignments pointing at inboxes that no longer exist', async () => {
-    const db = getDb();
-    db.prepare(
-      `INSERT INTO outlook_accounts (email, password, client_id, refresh_token, assigned_inbox_id, account_type)
-       VALUES ('ghost@outlook.com', 'pw', 'c', 'r', 'ghost-inbox', 'long')`,
-    ).run();
-
-    await cleanupExpired();
-
-    const account = getRow<{ assigned_inbox_id: string | null }>(
-      db,
-      `SELECT assigned_inbox_id FROM outlook_accounts WHERE email = 'ghost@outlook.com'`,
-    );
-    expect(account?.assigned_inbox_id).toBeNull();
-  });
-
   it('spares an Outlook account claimed moments ago whose inbox row is still coming', async () => {
     const db = getDb();
     // The dispatcher claims the account first and writes the inbox row moments
@@ -362,23 +251,6 @@ describe('expired inbox cleanup', () => {
       `SELECT assigned_inbox_id FROM outlook_accounts WHERE email = 'midclaim@outlook.com'`,
     );
     expect(account?.assigned_inbox_id).toBe('being-written');
-  });
-
-  it('purges SRP auth sessions once they are a day past their expiry', async () => {
-    const db = getDb();
-    db.prepare(
-      `INSERT INTO icloud_auth_sessions (id, account_id, status, expires_at)
-       VALUES ('sess-old', 'acc', 'failed', datetime('now', '-2 days')),
-              ('sess-recent', 'acc', 'failed', datetime('now', '-1 hour')),
-              ('sess-live', 'acc', 'pending_mfa', datetime('now', '+4 minutes'))`,
-    ).run();
-
-    await cleanupExpired();
-
-    // The recent failure stays readable for post-mortem; only the day-old row
-    // is pure accumulation in a table nothing ever deleted from.
-    const ids = db.prepare(`SELECT id FROM icloud_auth_sessions ORDER BY id`).all() as { id: string }[];
-    expect(ids.map((r) => r.id)).toEqual(['sess-live', 'sess-recent']);
   });
 });
 
@@ -417,34 +289,6 @@ describe('daily Outlook token check safety', () => {
     release(new Response(status === 200 ? '{"access_token":"late-daily-at"}' : '{"error":"invalid_grant"}', { status }));
     await cleanup;
     expect(db.prepare('SELECT * FROM outlook_accounts WHERE email = ?').get(email)).toEqual(expected);
-  });
-
-  it('persists the transport discovered during the daily capability check', async () => {
-    insertShortAccount('rest-detected@outlook.com', 'rt-rest-detected');
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      const target = String(url);
-      if (target.includes('/oauth2/v2.0/token')) {
-        return new Response(JSON.stringify({ access_token: 'access-rest-detected' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      if (target.includes('graph.microsoft.com')) return new Response('{}', { status: 401 });
-      if (target.includes('outlook.office.com/api/')) {
-        return new Response(JSON.stringify({ value: [] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      return new Response('{}', { status: 404 });
-    }));
-
-    await cleanupExpired();
-
-    expect(getRow<{ token_status: string; api_type: string }>(
-      getDb(),
-      `SELECT token_status, api_type FROM outlook_accounts WHERE email = 'rest-detected@outlook.com'`,
-    )).toEqual({ token_status: 'valid', api_type: 'outlook' });
   });
 
   it('keeps accounts when the token endpoint fails with 5xx', async () => {

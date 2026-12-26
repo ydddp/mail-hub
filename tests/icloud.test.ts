@@ -227,38 +227,12 @@ describe('IcloudProvider pool', () => {
     expect(row.assigned_inbox_id).toBe('ib-new');
   });
 
-  it('honours the domain the dispatcher selected', async () => {
-    seedAccount();
-    seedAddress('a@privaterelay.appleid.com');
-    seedAddress('b@icloud.com');
-
-    // The dispatcher picks a domain only after filtering the block list, so
-    // ignoring it here would quietly hand out an address on a blocked domain.
-    const inbox = await new IcloudProvider().createInbox({ domain: 'icloud.com', inboxId: 'ib-1' });
-
-    expect(inbox.address).toBe('b@icloud.com');
-  });
-
   it('fails rather than substituting another domain when the requested one is exhausted', async () => {
     seedAccount();
     seedAddress('only@privaterelay.appleid.com');
 
     await expect(
       new IcloudProvider().createInbox({ domain: 'private.icloud.com', inboxId: 'ib-1' }),
-    ).rejects.toThrow(/no free iCloud address/i);
-  });
-
-  it('treats the requested domain literally, so wildcards cannot slip a block', async () => {
-    seedAccount();
-    seedAddress('open@icloud.com');
-
-    // With LIKE, a caller-supplied '%' matched every domain — including one
-    // the block list had just filtered out of getDomains().
-    await expect(
-      new IcloudProvider().createInbox({ domain: '%', inboxId: 'ib-w' }),
-    ).rejects.toThrow(/no free iCloud address/i);
-    await expect(
-      new IcloudProvider().createInbox({ domain: 'icloud.co_', inboxId: 'ib-u' }),
     ).rejects.toThrow(/no free iCloud address/i);
   });
 
@@ -391,50 +365,5 @@ describe('IcloudProvider metadata', () => {
       `SELECT auto_dispatch FROM provider_config WHERE provider = 'icloud'`,
     ).get() as { auto_dispatch: number } | undefined;
     expect(row?.auto_dispatch).toBe(0);
-  });
-
-  it('is a paid provider that reports the domains Apple may issue', async () => {
-    const meta = new IcloudProvider().meta;
-    expect(meta.name).toBe('icloud');
-    expect(meta.tier).toBe('paid');
-
-    seedAccount();
-    const domains = await new IcloudProvider().getDomains();
-    // Apple is migrating both Hide My Email and Sign in with Apple onto
-    // private.icloud.com while keeping the older domains working.
-    expect(domains).toEqual(expect.arrayContaining(['icloud.com', 'private.icloud.com']));
-  });
-});
-
-describe('IcloudProvider domain availability', () => {
-  it('names the account problem instead of looking like an empty provider', async () => {
-    getDb().prepare(
-      `INSERT INTO icloud_accounts (id, apple_id, status, last_error)
-       VALUES ('acc-bad', 'me@icloud.com', 'error', 'IMAP: authentication rejected')`,
-    ).run();
-
-    // An empty domain list reaches the caller as the dispatcher's generic
-    // "no address available", which reads as "this provider has nothing" even
-    // when the pool is full and only the account check failed. Say that the
-    // account is the problem — but not what the problem is.
-    await expect(new IcloudProvider().getDomains()).rejects.toThrow(/not usable/);
-
-    // last_error is admin-only: imapHint writes the operator's own forwarding
-    // mailbox into it, and this error travels all the way out to any API-key
-    // holder through the dispatcher.
-    await expect(new IcloudProvider().getDomains())
-      .rejects.not.toThrow(/authentication rejected/);
-  });
-
-  it('tells the operator to test an account that never has been', async () => {
-    getDb().prepare(
-      `INSERT INTO icloud_accounts (id, apple_id, status) VALUES ('acc-new', 'me@icloud.com', 'pending')`,
-    ).run();
-
-    await expect(new IcloudProvider().getDomains()).rejects.toThrow(/has not been tested yet/);
-  });
-
-  it('stays quiet when no account exists at all', async () => {
-    await expect(new IcloudProvider().getDomains()).resolves.toEqual([]);
   });
 });

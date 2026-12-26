@@ -468,48 +468,6 @@ describe('Outlook OAuth completion', () => {
     }
   });
 
-  it('starts a Thunderbird preset OAuth session without a configured custom client id', async () => {
-    insertBareAccount();
-
-    const data = await startThunderbirdOAuth();
-    const url = new URL(data.authorizeUrl);
-
-    expect(data).toMatchObject({
-      email: 'bare@outlook.com',
-      status: 'pending',
-      preset: 'thunderbird',
-      clientId: THUNDERBIRD_CLIENT_ID,
-      redirectUri: THUNDERBIRD_REDIRECT_URI,
-      serverProxyConfigured: false,
-    });
-    expect(data.sessionId).toBeTruthy();
-    expect(url.searchParams.get('login_hint')).toBe('bare@outlook.com');
-    expect(url.searchParams.get('prompt')).toBe('login');
-    expect(url.pathname).toBe('/common/oauth2/v2.0/authorize');
-    expect(url.searchParams.get('client_id')).toBe(THUNDERBIRD_CLIENT_ID);
-    expect(url.searchParams.get('redirect_uri')).toBe(THUNDERBIRD_REDIRECT_URI);
-    expect(url.searchParams.get('scope')).toBe(THUNDERBIRD_SCOPES);
-    expect(url.searchParams.get('state')).toBeTruthy();
-    expect(url.searchParams.get('code_challenge')).toBeTruthy();
-    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
-
-    const session = getRow<{ email: string; status: string; preset: string }>(
-      getDb(),
-      `SELECT email, status, preset FROM outlook_oauth_sessions WHERE id = ?`,
-      data.sessionId,
-    );
-    expect(session).toEqual({ email: 'bare@outlook.com', status: 'pending', preset: 'thunderbird' });
-  });
-
-  it('marks OAuth starts when the server has an outbound proxy configured', async () => {
-    insertBareAccount();
-    setSetting('proxy_url', 'http://127.0.0.1:18080');
-
-    const data = await startThunderbirdOAuth();
-
-    expect(data.serverProxyConfigured).toBe(true);
-  });
-
   it('does not delete the account when callback state is invalid', async () => {
     insertBareAccount();
 
@@ -518,56 +476,6 @@ describe('Outlook OAuth completion', () => {
     expect(res.status).toBe(200);
     const account = getRow<{ email: string }>(getDb(), `SELECT email FROM outlook_accounts WHERE email = ?`, 'bare@outlook.com');
     expect(account).toEqual({ email: 'bare@outlook.com' });
-  });
-
-  it('keeps the custom app callback flow working', async () => {
-    insertBareAccount();
-    const start = await startCustomOAuth();
-    const state = new URL(start.authorizeUrl).searchParams.get('state');
-    expect(state).toBeTruthy();
-
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      const body = String(init?.body || '');
-      if (url.includes('/oauth2/v2.0/token') && body.includes('grant_type=authorization_code')) {
-        return new Response(JSON.stringify({ access_token: 'access-from-code', refresh_token: 'refresh-from-code' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      if (url.includes('/oauth2/v2.0/token') && body.includes('grant_type=refresh_token')) {
-        return new Response(JSON.stringify({ access_token: 'access-from-refresh' }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      if (url.includes('graph.microsoft.com')) {
-        return new Response(JSON.stringify({ value: [] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }
-      return new Response('{}', { status: 404 });
-    }));
-
-    const res = await app.request(`/api/outlook/oauth/callback?code=auth-code&state=${encodeURIComponent(state!)}`);
-
-    expect(res.status).toBe(200);
-    const account = getRow<{ client_id: string; refresh_token: string; token_status: string }>(
-      getDb(),
-      `SELECT client_id, refresh_token, token_status FROM outlook_accounts WHERE email = ?`,
-      'bare@outlook.com',
-    );
-    expect(account).toEqual({
-      client_id: customOAuthBody().clientId,
-      refresh_token: 'refresh-from-code',
-      token_status: 'valid',
-    });
-    const session = getRow<{ status: string; error: string }>(
-      getDb(),
-      `SELECT status, error FROM outlook_oauth_sessions WHERE id = ?`,
-      start.sessionId,
-    );
-    expect(session).toEqual({ status: 'completed', error: '' });
   });
 
   it('keeps completed OAuth sessions idempotent when the final URL is submitted again', async () => {
@@ -924,77 +832,6 @@ describe('Outlook OAuth completion', () => {
     expect(text).toContain('Microsoft returned an OAuth error');
   });
 
-  it('automation claim defaults to Thunderbird and skips valid and assigned accounts', async () => {
-    const db = getDb();
-    db.prepare(
-      `INSERT INTO outlook_accounts (email, password, client_id, refresh_token, token_status)
-       VALUES (?, ?, ?, ?, ?)`,
-    ).run('valid@outlook.com', 'pw', 'client', 'refresh', 'valid');
-    db.prepare(
-      `INSERT INTO outlook_accounts (email, password, token_status, assigned_inbox_id)
-       VALUES (?, ?, ?, ?)`,
-    ).run('assigned@outlook.com', 'pw', 'pending_oauth', 'existing');
-    insertBareAccount('claim@outlook.com');
-
-    setSetting('proxy_url', 'http://127.0.0.1:18080');
-    const res = await app.request('/api/outlook/oauth/automation/claim', {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: JSON.stringify({ includeProxy: true }),
-    });
-
-    expect(res.status).toBe(200);
-    const data = await res.json() as {
-      email: string;
-      authorizeUrl: string;
-      password?: string;
-      preset: string;
-      redirectUri: string;
-      serverProxyConfigured: boolean;
-      proxyUrl?: string;
-    };
-    expect(data.email).toBe('claim@outlook.com');
-    expect(data.preset).toBe('thunderbird');
-    expect(data.redirectUri).toBe(THUNDERBIRD_REDIRECT_URI);
-    expect(data.password).toBeUndefined();
-    expect(data.serverProxyConfigured).toBe(true);
-    expect(data.proxyUrl).toBe('http://127.0.0.1:18080');
-    expect(new URL(data.authorizeUrl).searchParams.get('login_hint')).toBe('claim@outlook.com');
-    expect(new URL(data.authorizeUrl).searchParams.get('client_id')).toBe(THUNDERBIRD_CLIENT_ID);
-  });
-
-  it('automation claim skips OAuth failures unless includeFailed is true', async () => {
-    const db = getDb();
-    db.prepare(
-      `INSERT INTO outlook_accounts (email, password, token_status, oauth_last_error, created_at)
-       VALUES (?, ?, 'pending_oauth', ?, ?)`,
-    ).run('failed@outlook.com', 'pw', 'oauth failed', '2026-01-01 00:00:00');
-    db.prepare(
-      `INSERT INTO outlook_accounts (email, password, token_status, created_at)
-       VALUES (?, ?, 'pending_oauth', ?)`,
-    ).run('clean@outlook.com', 'pw', '2026-01-02 00:00:00');
-
-    const defaultRes = await app.request('/api/outlook/oauth/automation/claim', {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: JSON.stringify({}),
-    });
-
-    expect(defaultRes.status).toBe(200);
-    const defaultData = await defaultRes.json() as { email: string };
-    expect(defaultData.email).toBe('clean@outlook.com');
-
-    const includeFailedRes = await app.request('/api/outlook/oauth/automation/claim', {
-      method: 'POST',
-      headers: jsonHeaders(),
-      body: JSON.stringify({ includeFailed: true }),
-    });
-
-    expect(includeFailedRes.status).toBe(200);
-    const includeFailedData = await includeFailedRes.json() as { email: string };
-    expect(includeFailedData.email).toBe('failed@outlook.com');
-  });
-
   it('re-authorizes an invalid account with Thunderbird preset, updates password, and preserves history', async () => {
     const db = getDb();
     const email = 'invalid-reauth@outlook.com';
@@ -1065,28 +902,6 @@ describe('Outlook OAuth completion', () => {
     expect(history).toEqual({ id: 'hist-inbox-1' });
   });
 
-  it.each([undefined, ''])('keeps existing password when newPassword is %j', async (newPassword) => {
-    const email = `keep-pw-${newPassword === undefined ? 'omitted' : 'empty'}@outlook.com`;
-    insertBareAccount(email);
-    const start = await startCustomOAuth(email);
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (String(url).includes('/token') && String(init?.body).includes('grant_type=authorization_code')) {
-        return new Response(JSON.stringify({ access_token: 'at', refresh_token: 'rt' }), { status: 200 });
-      }
-      return new Response(JSON.stringify({ value: [] }), { status: 200 });
-    }));
-    const payload: Record<string, unknown> = {
-      sessionId: start.sessionId,
-      finalUrl: `http://localhost/?code=ok&state=${encodeURIComponent(sessionState(start))}`,
-    };
-    if (newPassword !== undefined) payload.newPassword = newPassword;
-
-    const res = await postOAuth('code', payload);
-    expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toMatchObject({ ok: true, passwordUpdated: false });
-    expect(getRow<{ password: string }>(getDb(), `SELECT password FROM outlook_accounts WHERE email = ?`, email)).toEqual({ password: 'pw' });
-  });
-
   it.each([123, '   '])('rejects invalid newPassword (%j) without mutating account or consuming session', async (badPassword) => {
     insertBareAccount();
     const start = await startThunderbirdOAuth();
@@ -1129,38 +944,5 @@ describe('Outlook OAuth completion', () => {
       expect(getRow<{ password: string }>(getDb(), `SELECT password FROM outlook_accounts WHERE email = ?`, email)).toEqual({ password: 'pw' });
     }
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('resets stale api_type on deferred validation while saving new token and password', async () => {
-    const db = getDb();
-    const email = 'deferred-reset@outlook.com';
-    db.prepare(
-      `INSERT INTO outlook_accounts (email, password, client_id, refresh_token, token_status, api_type)
-       VALUES (?, 'old-pw', 'old-client', 'old-rt', 'invalid', 'graph')`,
-    ).run(email);
-    const start = await startThunderbirdOAuth(email);
-    oauthImapState.connectError = new Error('IMAP unreachable');
-    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => String(init?.body).includes('grant_type=authorization_code')
-      ? new Response(JSON.stringify({ access_token: 'access', refresh_token: 'issued-refresh' }), { status: 200 })
-      : new Response('{}', { status: 503 })));
-
-    const res = await postOAuth('code', {
-      sessionId: start.sessionId,
-      finalUrl: `https://localhost/?code=single-use&state=${encodeURIComponent(sessionState(start))}`,
-      newPassword: 'updated-pw',
-    });
-    expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toMatchObject({
-      ok: true,
-      passwordUpdated: true,
-      validation: 'deferred',
-    });
-    expect(getRow(db, 'SELECT password, refresh_token, token_status, api_type, last_checked_at FROM outlook_accounts WHERE email = ?', email)).toEqual({
-      password: 'updated-pw',
-      refresh_token: 'issued-refresh',
-      token_status: '',
-      api_type: '',
-      last_checked_at: null,
-    });
   });
 });

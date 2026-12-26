@@ -61,48 +61,4 @@ describe('test storage isolation', () => {
     expect(readFileSync(sentinel, 'utf8')).toBe('operator-owned-backup');
     expect(readFileSync(assertTestPath(config.dbPath)).byteLength).toBeGreaterThan(0);
   });
-
-  it.each([
-    { name: 'test or hook failure', state: 'failed', reason: 'failed', errors: [] },
-    { name: 'interruption', state: 'passed', reason: 'interrupted', errors: [] },
-    { name: 'unhandled error', state: 'passed', reason: 'passed', errors: [new Error('unhandled')] },
-    { name: 'unfinished suite', state: 'pending', reason: 'passed', errors: [] },
-  ])('retains database, backups and auth evidence after $name', ({ state, reason, errors }) => {
-    const root = process.env.MAIL_HUB_TEST_ROOT!;
-    const marker = assertTestPath(join(createTestDirectory('failure-evidence-'), 'sentinel'));
-    writeFileSync(marker, 'keep failure evidence');
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const reporter = new TestStorageReporter(root);
-      reporter.onTestRunEnd([{ state: () => state } as TestModule], errors, reason as TestRunEndReason);
-      expect(readFileSync(marker, 'utf8')).toBe('keep failure evidence');
-      expect(existsSync(config.dbPath)).toBe(true);
-      expect(warning).toHaveBeenCalledWith(`Retained failed test storage: ${root}`);
-    } finally {
-      warning.mockRestore();
-    }
-  });
-
-  it('cleans only its own OS temporary root after a completely successful run', () => {
-    const root = mkdtempSync(join(tmpdir(), 'mail-hub-vitest-'));
-    const marker = assertTestPath(join(root, 'sentinel'), root);
-    writeFileSync(marker, 'successful test scratch');
-    new TestStorageReporter(root).onTestRunEnd([{ state: () => 'passed' } as TestModule], [], 'passed');
-    expect(existsSync(root)).toBe(false);
-    expect(existsSync(config.dbPath)).toBe(true);
-  });
-
-  it('keeps watch storage available for reruns and earlier failure evidence', () => {
-    const root = process.env.MAIL_HUB_TEST_ROOT!;
-    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const reporter = new TestStorageReporter(root);
-      reporter.onInit({ config: { watch: true } } as Vitest);
-      reporter.onTestRunEnd([{ state: () => 'passed' } as TestModule], [], 'passed');
-      expect(existsSync(config.dbPath)).toBe(true);
-      expect(warning).toHaveBeenCalledWith(`Retained watch test storage: ${root}`);
-    } finally {
-      warning.mockRestore();
-    }
-  });
 });

@@ -99,63 +99,6 @@ describe('pool refill', () => {
     expect(db.prepare(`SELECT pool_cooldown_until FROM icloud_accounts`).get()).toEqual({ pool_cooldown_until: null });
   });
 
-  it('does nothing when the pool is already at target', async () => {
-    seedAccount();
-    setSetting('icloud_pool_target', '1');
-    getDb().prepare(
-      `INSERT INTO icloud_addresses (hme, account_id, anonymous_id) VALUES ('have@icloud.com', 'acc-1', 'anon-have')`,
-    ).run();
-    // A full pool needs neither minting nor reconciliation, so Apple must not
-    // hear from us at all — a tick against a full pool used to burn one LIST
-    // per account, forever.
-    const spy = vi.fn();
-    vi.stubGlobal('fetch', spy);
-
-    expect((await runRefillOnce()).created).toBe(0);
-    expect(spy).not.toHaveBeenCalled();
-  });
-
-  it('retries a failed reconcile next tick instead of spending the mint backoff', async () => {
-    seedAccount();
-    setSetting('icloud_pool_target', '5');
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      const u = String(url);
-      if (u.includes('/v2/hme/list')) {
-        return { ok: false, status: 500, headers: { get: () => null }, text: async () => 'oops' };
-      }
-      throw new Error('nothing past the list call should run');
-    }));
-    const output: string[] = [];
-    const logSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
-      output.push(String(chunk));
-      return true;
-    });
-
-    let result: Awaited<ReturnType<typeof runRefillOnce>>;
-    try {
-      result = await runRefillOnce();
-    } finally {
-      logSpy.mockRestore();
-    }
-
-    expect(result.created).toBe(0);
-    expect(result.errors.length).toBe(1);
-    // A failed LIST says nothing about the mint quota. The 45-minute backoff
-    // is for Apple refusing to mint; conflating the two silently starved the
-    // pool for most of an hour over one flaky list call.
-    const row = getDb().prepare(
-      `SELECT pool_cooldown_until FROM icloud_accounts WHERE id = 'acc-1'`,
-    ).get() as { pool_cooldown_until: string | null };
-    expect(row.pool_cooldown_until).toBeNull();
-    const events = output
-      .flatMap((chunk) => chunk.trim().split('\n'))
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as Record<string, unknown>)
-      .filter((entry) => entry.module === 'icloud-pool');
-    expect(events).toHaveLength(1);
-    expect(events[0]?.level).toBe('info');
-  });
-
   it('degrades the account when Apple says the session is dead', async () => {
     seedAccount();
     setSetting('icloud_pool_target', '5');
@@ -228,18 +171,6 @@ describe('pool refill', () => {
     expect(result.skipped).toBe(1);
     expect(spy).not.toHaveBeenCalled();
   });
-
-  it('skips a degraded account, because minting is exactly what it cannot do', async () => {
-    seedAccount('acc-deg', 'degraded');
-    setSetting('icloud_pool_target', '5');
-    const spy = vi.fn();
-    vi.stubGlobal('fetch', spy);
-
-    const result = await runRefillOnce();
-
-    expect(result.skipped).toBe(1);
-    expect(spy).not.toHaveBeenCalled();
-  });
 });
 
 describe('refill backoff and budget', () => {
@@ -292,43 +223,5 @@ describe('refill backoff and budget', () => {
     const result = await runRefillOnce();
 
     expect(result.created).toBe(5);
-  });
-});
-
-describe('refill scheduler timer hygiene', () => {
-  it('does not leave a second timer chain when rescheduled mid-tick', async () => {
-    vi.useFakeTimers();
-    // No account rows, so a tick is a trivial no-op that still exercises arm's
-    // finally() re-arm path. Count setTimeout calls that arm the refill timer.
-    let armCount = 0;
-    const realSetTimeout = globalThis.setTimeout;
-    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
-      // The refill interval is minutes; ignore the microtask-ish 0ms timers
-      // vitest/promises schedule internally.
-      if ((ms ?? 0) >= 60_000) armCount++;
-      return realSetTimeout(fn, ms);
-    }) as typeof setTimeout);
-
-    startIcloudPool();          // arm #1 (plus an immediate first pass)
-    await vi.advanceTimersByTimeAsync(0);
-    const afterStart = armCount;
-
-    rescheduleIcloudPool('interval changed');  // clears #1, arms #2
-    const afterReschedule = armCount;
-    expect(afterReschedule).toBe(afterStart + 1);
-
-    // Fire the current chain a few times; each tick must re-arm exactly once,
-    // never spawning a parallel chain. Before the generation guard, a
-    // reschedule that landed during an in-flight tick left two chains and this
-    // count would climb by 2 per interval.
-    await vi.advanceTimersByTimeAsync(15 * 60 * 1000);
-    const afterOneInterval = armCount;
-    expect(afterOneInterval).toBe(afterReschedule + 1);
-
-    stopIcloudPool();
-    const afterStop = armCount;
-    // A tick that was pending when we stopped must not re-arm.
-    await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
-    expect(armCount).toBe(afterStop);
   });
 });

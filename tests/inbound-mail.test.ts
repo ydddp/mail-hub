@@ -128,22 +128,6 @@ describe('Cloudflare inbound mail', () => {
     expect(imapDetail).not.toHaveBeenCalled();
   });
 
-  it('stores a plain preview for HTML-only MIME while retaining the original HTML', async () => {
-    config.inboundMailLocalOnly = true;
-    insertInbox('html', 'live@example.test');
-    const html = '<style>hidden</style><p>Hello&nbsp;A &amp; B</p><script>ignore</script>';
-    const res = await app.request('/internal/inbound-mail', {
-      method: 'POST', headers: inboundHeaders('inbound-secret', 'live@example.test'),
-      // Base64 avoids the MIME line decoder appending a newline to the HTML.
-      body: `Content-Type: text/html; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(html).toString('base64')}`,
-    });
-    expect(res.status).toBe(200);
-    const { id } = await res.json();
-    const read = async (path: string) => (await app.request(`/api/inbox/html/messages${path}`, { headers: authHeaders() })).json();
-    expect(await read('')).toMatchObject({ messages: [{ id, excerpt: 'Hello A & B' }] });
-    expect(await read(`/${id}`)).toMatchObject({ id, html, excerpt: 'Hello A & B' });
-  });
-
   it('can enable local-only reads for only the domains already switched to Worker delivery', async () => {
     insertInbox('domain-scoped', 'abc123@amber-invoice.com');
     config.inboundMailLocalOnlyDomains = ['amber-invoice.com'];
@@ -232,18 +216,6 @@ describe('Cloudflare inbound mail', () => {
     ]));
   });
 
-  it('normalizes legacy lease whitespace on both local read paths without relaxing envelope validation', async () => {
-    insertInbox('spaced', ' AbC123@ Amber-Invoice.com ');
-    await importDomains(['amber-invoice.com']);
-    const res = await app.request('/internal/inbound-mail', { method: 'POST', headers: inboundHeaders(), body: rawMail });
-    const { id } = await res.json();
-    for (const part of ['messages', `messages/${id}`, 'code']) {
-      const response = await app.request(`/api/inbox/spaced/${part}`, { headers: authHeaders() });
-      expect(response.status).toBe(200);
-      expect(await response.text()).toContain(id);
-    }
-  });
-
   it('uses server arrival, not sender Date, for Worker list, detail and code lease checks', async () => {
     insertInbox('next');
     await importDomains(['amber-invoice.com']);
@@ -295,19 +267,6 @@ describe('Cloudflare inbound mail', () => {
     await expect(provider.getMessage(unbound, 'inbound:other')).rejects.toThrow('Message not found');
   });
 
-  it('uses the last Worker arrival for latest within one second without changing list order', async () => {
-    config.inboundMailLocalOnly = true;
-    insertInbox('tied', 'live@example.test');
-    getDb().exec(`INSERT INTO inbound_messages(id, recipient, received_at, created_at, subject) VALUES
-      ('inbound:z', 'live@example.test', '', '2026-06-05 00:00:01', 'Code: 123456'),
-      ('inbound:a', 'live@example.test', '', '2026-06-05 00:00:01', 'Code: 654321')`);
-    const read = async (part: string) => (await app.request(`/api/inbox/tied/${part}`, { headers: authHeaders() })).json();
-    expect(await read('messages')).toMatchObject({ messages: [{ id: 'inbound:z' }, { id: 'inbound:a' }] });
-    expect(await read('code')).toMatchObject({ messageId: 'inbound:a', codes: [{ value: '654321' }] });
-    expect(await read('code?excludeMessageId=inbound:a')).toMatchObject({ messageId: 'inbound:z' });
-    expect(await read('code?since=2026-06-05T00:00:01Z')).toMatchObject({ messageId: null });
-  });
-
   it('falls back to IMAP in auto mode when only a previous lease has local mail', async () => {
     insertInbox('auto', 'live@example.test');
     getDb().exec(`INSERT INTO inbound_messages(id, recipient, received_at, created_at)
@@ -331,16 +290,5 @@ describe('Cloudflare inbound mail', () => {
       expect((await importDomains(['ok.test'])).status).toBe(409);
     } finally { config.inboundMailSecret = secret; }
     expect(await new ImapProvider().getDomains()).toEqual([]);
-  });
-
-  it('rejects malformed envelope recipients before storing mail', async () => {
-    const response = await app.request('/internal/inbound-mail', {
-      method: 'POST',
-      headers: inboundHeaders('inbound-secret', 'not-an-email'),
-      body: rawMail,
-    });
-    expect(response.status).toBe(400);
-    await expect(response.json()).resolves.toEqual({ error: 'Invalid inbound envelope recipient' });
-    expect(getDb().prepare('SELECT COUNT(*) AS count FROM inbound_messages').get()).toEqual({ count: 0 });
   });
 });

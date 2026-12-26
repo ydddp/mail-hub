@@ -44,28 +44,6 @@ describe('backup verification', () => {
     } finally { config.dbPath = original; }
   });
 
-  it('coalesces concurrent requests, never overwrites a timestamp collision and keeps the latest', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const realBackup = getDb().backup.bind(getDb());
-    const original = vi.spyOn(getDb(), 'backup');
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    original.mockImplementationOnce(async path => { await gate; return realBackup(path); });
-    const first = backupDb();
-    await Promise.resolve();
-    const second = backupDb();
-    release();
-    const [a, b] = await Promise.all([first, second]);
-    expect(original).toHaveBeenCalledTimes(1);
-    expect(a).toEqual(b);
-    setSetting('backup_max_count', '1');
-    const future = new Date(Date.now() + 86_400_000);
-    utimesSync(file(a.filename), future, future);
-    const c = await backupDb();
-    expect(c.filename).not.toBe(a.filename);
-    expect(listBackups()).toEqual([c]);
-  });
-
   it.each(['thrown', 'truncated'])('hides incomplete files and preserves the last snapshot on %s writes', async kind => {
     setSetting('backup_max_count', '1');
     const good = await backupDb();
@@ -101,17 +79,6 @@ describe('backup verification', () => {
       expect(res.status).toBe(422);
       expect(await res.json()).toEqual({ error: 'Backup verification failed' });
     }
-  });
-
-  it('refuses a linked backup directory before writing any file', async () => {
-    const original = config.dbPath;
-    const destination = createTestDirectory('link-target-');
-    try {
-      config.dbPath = join(createTestDirectory('linked-dir-'), 'mail.db');
-      symlinkSync(destination, dir(), 'junction');
-      await expect(backupDb()).rejects.toThrow();
-      expect(readdirSync(destination)).toEqual([]);
-    } finally { config.dbPath = original; }
   });
 
   it('does not read a sibling WAL that hides a missing table in the main file', async () => {

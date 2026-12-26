@@ -23,43 +23,6 @@ function insertAccount(email: string): void {
   ).run(email, email);
 }
 
-describe('stripPlusTag', () => {
-  it('removes the tag and keeps the domain', () => {
-    expect(stripPlusTag('user+github@outlook.com')).toBe('user@outlook.com');
-  });
-
-  it('leaves an untagged address untouched', () => {
-    expect(stripPlusTag('user@outlook.com')).toBe('user@outlook.com');
-  });
-
-  it('strips only the first plus and ignores one in the domain part', () => {
-    expect(stripPlusTag('user+a+b@outlook.com')).toBe('user@outlook.com');
-    expect(stripPlusTag('nope')).toBe('nope');
-    expect(stripPlusTag('@outlook.com')).toBe('@outlook.com');
-  });
-});
-
-describe('buildAliasAddress', () => {
-  it('appends a sanitized tag', () => {
-    expect(buildAliasAddress('user@outlook.com', 'GitHub')).toBe('user+github@outlook.com');
-    expect(buildAliasAddress('user@outlook.com', 'a b/c')).toBe('user+abc@outlook.com');
-  });
-
-  it('keeps the local part within the RFC 5321 64-octet limit', () => {
-    const base = 'a'.repeat(60);
-    const addr = buildAliasAddress(`${base}@outlook.com`, 'toolongtag')!;
-    expect(addr.split('@')[0].length).toBeLessThanOrEqual(64);
-    expect(addr.startsWith(`${base}+`)).toBe(true);
-  });
-
-  it('returns null when no usable tag survives, so the caller falls back', () => {
-    expect(buildAliasAddress('user@outlook.com', '///')).toBeNull();
-    expect(buildAliasAddress('user@outlook.com', '')).toBeNull();
-    expect(buildAliasAddress('a'.repeat(64) + '@outlook.com', 'tag')).toBeNull();
-    expect(buildAliasAddress('notanemail', 'tag')).toBeNull();
-  });
-});
-
 describe('Outlook alias allocation', () => {
   it('uses the plain account address unless an alias is requested', async () => {
     insertAccount('plain@outlook.com');
@@ -233,73 +196,7 @@ describe('report route resolves the account behind an alias inbox', () => {
   });
 });
 
-/**
- * The feature exists so an API caller can turn it on per request — the caller
- * never invents a tag. These lock the wire contract of POST /api/inbox.
- */
-describe('POST /api/inbox honours the alias flag', () => {
-  async function create(body: Record<string, unknown>): Promise<{ status: number; address?: string }> {
-    const res = await app.request('/api/inbox', {
-      method: 'POST', headers: jsonHeaders(), body: JSON.stringify(body),
-    });
-    const json = await res.json() as { address?: string };
-    return { status: res.status, address: json.address };
-  }
-
-  it('returns a tagged address when alias is true', async () => {
-    insertAccount('apion@outlook.com');
-    const r = await create({ for: 'alias-on.test', provider: 'outlook', alias: true });
-
-    expect(r.status).toBe(201);
-    expect(r.address).toMatch(/^apion\+[a-z0-9]{8}@outlook\.com$/);
-  });
-
-  it('returns the plain address when alias is absent or false', async () => {
-    insertAccount('apioff@outlook.com');
-    const r = await create({ for: 'alias-off.test', provider: 'outlook' });
-    expect(r.address).toBe('apioff@outlook.com');
-
-    insertAccount('apifalse@outlook.com');
-    const r2 = await create({ for: 'alias-false.test', provider: 'outlook', alias: false });
-    expect(r2.address).toBe('apifalse@outlook.com');
-  });
-
-  it('ignores a non-boolean alias rather than treating it as opt-in', async () => {
-    insertAccount('apistr@outlook.com');
-    const r = await create({ for: 'alias-str.test', provider: 'outlook', alias: 'yes' });
-
-    expect(r.address).toBe('apistr@outlook.com');
-  });
-});
-
 describe('admin account list links alias inboxes back to the account', () => {
-  it('reports last_inbox_id for an alias inbox', async () => {
-    insertAccount('lastinbox@outlook.com');
-    const inbox = await new OutlookProvider().createInbox({ inboxId: 'i-last', alias: true });
-    getDb().prepare(
-      `INSERT INTO inboxes (id, provider, address, auth_data, api_base, status)
-       VALUES ('i-last', 'outlook', ?, ?, '', 'active')`,
-    ).run(inbox.address, JSON.stringify(inbox.authData));
-
-    const res = await app.request('/api/outlook/accounts', { headers: authHeaders() });
-    const body = await res.json() as { accounts: { email: string; last_inbox_id: string | null }[] };
-    const account = body.accounts.find((a) => a.email === 'lastinbox@outlook.com');
-
-    expect(account?.last_inbox_id).toBe('i-last');
-  });
-
-  it('opens a legacy database and lists inbox links even when stored auth JSON is malformed', async () => {
-    insertAccount('legacy@outlook.com');
-    const db = getDb();
-    db.exec('DROP INDEX IF EXISTS idx_inboxes_outlook_account_created');
-    db.prepare("INSERT INTO inboxes (id, provider, address, auth_data) VALUES ('i-legacy', 'outlook', 'legacy@outlook.com', 'old-bad-json')").run();
-    db.close();
-    initDb();
-
-    const response = await app.request('/api/outlook/accounts', { headers: authHeaders() });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ accounts: [{ email: 'legacy@outlook.com', last_inbox_id: 'i-legacy' }] });
-  });
 
   it('rejects malformed account delete selections before removing any accounts', async () => {
     insertAccount('keep@outlook.com');

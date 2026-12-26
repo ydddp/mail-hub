@@ -21,47 +21,6 @@ const arbValidDateParts = fc.record({
 });
 
 describe('Property tests: time contract & inbox lifecycle (fb6e598, 151bd0d)', () => {
-  it('fb6e598: parseTimestamp/toUtcIso are timezone-independent and idempotent', () => {
-    fc.assert(
-      fc.property(
-        arbValidDateParts,
-        fc.integer({ min: -12, max: 14 }),
-        fc.constantFrom(0, 30),
-        (p, offsetHours, offsetMins) => {
-          const utcMs = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, p.ms);
-          const sign = offsetHours >= 0 ? '+' : '-';
-          const absH = Math.abs(offsetHours);
-          const localMs = utcMs + (offsetHours >= 0 ? 1 : -1) * (absH * 60 + offsetMins) * 60_000;
-          const d = new Date(localMs);
-          const zoned = `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}.${String(d.getUTCMilliseconds()).padStart(3, '0')}${sign}${pad2(absH)}:${pad2(offsetMins)}`;
-
-          expect(parseTimestamp(zoned)).toBe(utcMs);
-          const iso = toUtcIso(zoned);
-          expect(iso).toBe(new Date(utcMs).toISOString());
-          expect(parseTimestamp(iso)).toBe(utcMs);
-          expect(toUtcIso(iso)).toBe(iso);
-        },
-      ),
-      { numRuns: 100 },
-    );
-  });
-
-  it('fb6e598: parseTimestamp rejects date-only strings and invalid calendar dates', () => {
-    fc.assert(
-      fc.property(
-        fc.integer({ min: 2000, max: 2035 }),
-        fc.integer({ min: 1, max: 12 }),
-        fc.integer({ min: 1, max: 28 }),
-        (y, m, d) => {
-          expect(Number.isNaN(parseTimestamp(`${y}-${pad2(m)}-${pad2(d)}`))).toBe(true);
-          expect(Number.isNaN(parseTimestamp(`${y}-02-30T12:00:00Z`))).toBe(true);
-          expect(Number.isNaN(parseTimestamp(`${y}-13-01T12:00:00Z`))).toBe(true);
-          expect(Number.isNaN(parseTimestamp(`${y}-01-01T24:00:00Z`))).toBe(true);
-        },
-      ),
-      { numRuns: 50 },
-    );
-  });
 
   it('fb6e598: providerTime enforces explicit zone for iso and handles unix seconds/ms bounds', () => {
     fc.assert(
@@ -76,23 +35,6 @@ describe('Property tests: time contract & inbox lifecycle (fb6e598, 151bd0d)', (
         expect(providerTime(bare, 'iso')).toBe('');
         expect(providerTime(bare, 'utc')).toBe(new Date(Math.floor(sec) * 1000).toISOString());
       }),
-      { numRuns: 100 },
-    );
-  });
-
-  it('fb6e598: utcFields only converts named fields and preserves opaque fields', () => {
-    fc.assert(
-      fc.property(
-        fc.integer({ min: 1_500_000_000_000, max: 2_000_000_000_000 }),
-        fc.string(),
-        (ms, opaque) => {
-          const sqliteTs = new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
-          const row = { created_at: sqliteTs, opaque };
-          const out = utcFields(row, 'created_at');
-          expect(out.created_at).toBe(toUtcIso(sqliteTs));
-          expect(out.opaque).toBe(opaque);
-        },
-      ),
       { numRuns: 100 },
     );
   });

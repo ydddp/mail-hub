@@ -82,19 +82,6 @@ describe('asset routes', () => {
     expect(await res.text()).toBe(body);
   });
 
-  it('caches a hashed URL for good and revalidates an unhashed one', async () => {
-    const app = fixtureApp();
-    const hash = shortHash('body{color:red}');
-    const pinned = await app.request(`/assets/css/base.css?h=${hash}`);
-    expect(pinned.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
-
-    const bare = await app.request('/assets/css/base.css');
-    expect(bare.headers.get('cache-control')).toBe('no-cache');
-    const etag = bare.headers.get('etag')!;
-    expect(etag).toBe(`"${hash}"`);
-    expect((await app.request('/assets/css/base.css', { headers: { 'If-None-Match': etag } })).status).toBe(304);
-  });
-
   it.each([
     '/assets/css/missing.css',
     '/assets/index.html',

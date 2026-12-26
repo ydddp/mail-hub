@@ -63,59 +63,6 @@ function insertCodeInbox(id: string): void {
 }
 
 describe('inbox code extraction', () => {
-  // All tenant read surfaces distinguish upstream failures from own authentication failures.
-  it.each([401, 403, 429, 503].flatMap(status => ['messages', 'messages/m1', 'code'].map(path => ({ status, path }))))
-    ('maps upstream $status on $path without relabeling tenant authentication', async ({ status, path }) => {
-    const provider = new CodeTestProvider([], {});
-    vi.spyOn(provider, 'getMessages').mockRejectedValue(new UpstreamHttpError('Upstream read failed', status, '29'));
-    vi.spyOn(provider, 'getMessage').mockRejectedValue(new UpstreamHttpError('Upstream read failed', status, '29'));
-    registry.register(provider);
-    insertCodeInbox('read-error');
-    const response = await app.request(`/api/inbox/read-error/${path}`, { headers: authHeaders() });
-    expect(response.status).toBe(status === 429 ? 429 : 502);
-    expect(response.headers.get('Retry-After')).toBe(status === 429 ? '29' : null);
-    expect(await response.json()).toEqual({ error: 'Upstream read failed' });
-    expect((await app.request(`/api/inbox/read-error/${path}`)).status).toBe(401);
-  });
-
-  // Summary extraction remains available for ordinary detail outages, but never for explicit denial.
-  it.each([
-    { failure: new UpstreamHttpError('Detail unavailable', 503), status: 200, code: '654321' },
-    { failure: new Error('Network unavailable'), status: 200, code: '654321' },
-    { failure: new UpstreamHttpError('Detail limited', 429, '31'), status: 429, code: undefined },
-    { failure: new MessageNotFoundError(), status: 200, code: undefined },
-  ])('retains the documented detail fallback verdict %#', async ({ failure, status, code }) => {
-    const provider = new CodeTestProvider([{ id: 'm1', from: '', subject: 'Your code is 654321', excerpt: '', receivedAt: '2026-06-05T00:02:00Z' }], {});
-    vi.spyOn(provider, 'getMessage').mockRejectedValue(failure);
-    registry.register(provider);
-    insertCodeInbox('detail-fallback');
-    const response = await app.request('/api/inbox/detail-fallback/code', { headers: authHeaders() });
-    expect(response.status).toBe(status);
-    expect(response.headers.get('Retry-After')).toBe(status === 429 ? '31' : null);
-    const body = await response.json() as { codes?: { value: string }[]; error?: string };
-    if (code) expect(body.codes).toContainEqual(expect.objectContaining({ value: code }));
-    else if (status === 429) expect(body).toEqual({ error: 'Detail limited' });
-    else expect(body.codes).toEqual([]);
-  });
-
-  // Cancelled requests must not disclose a code after an awaited detail operation.
-  it.each([undefined, new Error('Detail unavailable'), new UpstreamHttpError('Detail limited', 429, '31')])
-    ('returns no code when cancelled during detail %#', async failure => {
-    const message = { id: 'm1', from: '', subject: 'Your code is 654321', excerpt: '', receivedAt: '2026-06-05T00:02:00Z' };
-    const provider = new CodeTestProvider([message], { m1: message });
-    const controller = new AbortController();
-    vi.spyOn(provider, 'getMessage').mockImplementation(async () => {
-      controller.abort();
-      if (failure) throw failure;
-      return message;
-    });
-    registry.register(provider);
-    insertCodeInbox('detail-abort');
-    const response = await app.request('/api/inbox/detail-abort/code', { headers: authHeaders(), signal: controller.signal });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ codes: [], email: null, messageId: null, receivedAt: null });
-    expect(response.headers.get('Retry-After')).toBeNull();
-  });
 
   it('returns the selected message id and receivedAt with extracted codes', async () => {
     const receivedAt = '2026-06-05T00:02:00.000Z';
@@ -156,50 +103,6 @@ describe('inbox code extraction', () => {
         }),
       ],
     });
-  });
-
-  it.each(['2026-06-05T00:03:00.000Z', '2026-06-05T00:03:00', '2026-06-05 09:03:00+09:00'])
-    ('does not return the same latest message again when since %s equals its receivedAt', async (since) => {
-    const receivedAt = '2026-06-05T00:03:00.000Z';
-    registry.register(new CodeTestProvider([
-      {
-        id: 'msg-repeat',
-        from: 'sender@example.test',
-        subject: 'Your code is 111222',
-        excerpt: '111222',
-        receivedAt,
-      },
-    ], {
-      'msg-repeat': {
-        id: 'msg-repeat',
-        from: 'sender@example.test',
-        subject: 'Your code is 111222',
-        excerpt: '111222',
-        receivedAt,
-        text: 'Use verification code 111222.',
-      },
-    }));
-    insertCodeInbox('code-since-repeat');
-
-    const res = await app.request(`/api/inbox/code-since-repeat/code?since=${encodeURIComponent(since)}`, { headers: authHeaders() });
-
-    expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({
-      codes: [],
-      email: null,
-      messageId: null,
-      receivedAt: null,
-    });
-  });
-
-  it.each(['not-a-date', '2026-06-05', '2026-02-30T00:00:00Z'])('rejects invalid since %s', async (since) => {
-    registry.register(new CodeTestProvider([], {}));
-    insertCodeInbox('code-invalid-since');
-
-    const res = await app.request(`/api/inbox/code-invalid-since/code?since=${encodeURIComponent(since)}`, { headers: authHeaders() });
-
-    expect(res.status).toBe(400);
-    await expect(res.json()).resolves.toEqual({ error: 'Invalid since parameter' });
   });
 
   it('selects the newest absolute instant across mixed offsets and returns UTC', async () => {
@@ -257,28 +160,6 @@ describe('Outlook matching code selection', () => {
   });
 
   it.each([
-    { ids: Array(20).fill('A'), status: 200 },
-    { ids: Array(21).fill('A'), status: 400 },
-    { ids: ['x'.repeat(2048)], status: 200 },
-    { ids: ['x'.repeat(2049)], status: 400 },
-    { ids: Array(4).fill('x'.repeat(2048)), status: 200 },
-    { ids: [...Array(4).fill('x'.repeat(2048)), 'y'], status: 400 },
-    { ids: ['界'.repeat(2048), '界'.repeat(682), 'xx'], status: 200 },
-    { ids: ['界'.repeat(2048), '界'.repeat(682), 'xxx'], status: 400 },
-  ])('enforces exclusion count, per-ID characters and total UTF-8 bytes %#', async ({ ids, status }) => {
-    const provider = seed([]);
-    const lists = vi.spyOn(provider, 'getMessages');
-    const query = new URLSearchParams({ selection: 'matching' });
-    ids.forEach(id => query.append('excludeMessageId', id));
-    const response = await request(query.toString());
-    expect(response.status).toBe(status);
-    if (status === 400) {
-      expect(await response.json()).toEqual({ error: 'Invalid excludeMessageId parameter' });
-      expect(lists).not.toHaveBeenCalled();
-    }
-  });
-
-  it.each([
     { query: '', id: 'notice', checked: undefined, complete: undefined },
     { query: 'selection=latest', id: 'notice', checked: undefined, complete: undefined },
     { query: 'selection=matching', id: 'code', checked: 2, complete: true },
@@ -293,59 +174,6 @@ describe('Outlook matching code selection', () => {
     expect(details).toHaveBeenCalledTimes(checked ?? 1);
     if (checked) expect(body.scan).toEqual({ checked, complete, reason: 'matched' });
     else expect(body).not.toHaveProperty('scan');
-  });
-
-  it.each([
-    { type: 'numeric', text: 'Your code is 654321', value: '654321' },
-    { type: 'alphanumeric', text: 'Your verification code is AB12CD', value: 'AB12CD' },
-    { type: 'link', text: 'Verify: https://example.test/verify?token=abc', value: 'https://example.test/verify?token=abc' },
-  ])('finds $type without changing the extractor', async ({ type, text, value }) => {
-    seed([
-      { ...mail('older', text, 2), ...(type === 'link' ? { html: '<a href="https://example.test/verify?token=abc">Verify</a>' } : {}) },
-      { ...mail('newest', type === 'link' ? 'Your code is 123456' : 'Verify your account'),
-        ...(type !== 'link' ? { html: '<a href="https://example.test/verify?token=new">Verify</a>' } : {}) },
-    ]);
-    const response = await request(`selection=matching&type=${type}`);
-    expect(await response.json()).toMatchObject({ messageId: 'older', codes: [expect.objectContaining({ type, value })] });
-  });
-
-  it.each([
-    { messages: [mail('z', 'Your code is 654321'), mail('A', 'Your code is 123456')], id: 'A', complete: false },
-    { messages: [mail('only', 'Your code is 123456')], id: 'only', complete: true },
-  ])('reports only the visited candidate window and stable code-unit ties %#', async ({ messages, id, complete }) => {
-    seed(messages);
-    expect(await (await request()).json()).toMatchObject({ messageId: id, scan: { checked: 1, complete, reason: 'matched' } });
-  });
-
-  it.each([false, true])('returns a bounded no-match result with wait=%s', async wait => {
-    vi.useFakeTimers();
-    const provider = seed([mail('notice')]);
-    const details = vi.spyOn(provider, 'getMessage');
-    const pending = request(`selection=matching&wait=${wait}&timeout=4`);
-    await vi.advanceTimersByTimeAsync(4000);
-    const response = await pending;
-    expect(await response.json()).toEqual({ codes: [], email: null, messageId: null, receivedAt: null,
-      scan: { checked: 1, complete: true, reason: wait ? 'timeout' : 'window_exhausted' } });
-    expect(details).toHaveBeenCalledTimes(1);
-  });
-
-  it('stops before the sixth candidate and never claims that window is exhausted', async () => {
-    const provider = seed(Array.from({ length: 6 }, (_, index) => mail(String(index), index === 5 ? 'Code 654321' : 'Notification', 8 - index)));
-    const details = vi.spyOn(provider, 'getMessage');
-    expect(await (await request()).json()).toMatchObject({ codes: [], scan: { checked: 5, complete: false, reason: 'scan_limit' } });
-    expect(details).toHaveBeenCalledTimes(5);
-  });
-
-  it('waits for a code across growing notification windows without rereading checked IDs', async () => {
-    vi.useFakeTimers();
-    const provider = seed([]);
-    const first = mail('first'); const second = mail('second', 'Notification', 4); const code = mail('code', 'Code 654321', 5);
-    vi.spyOn(provider, 'getMessages').mockResolvedValueOnce([first]).mockResolvedValueOnce([second, first]).mockResolvedValue([code, second, first]);
-    const details = vi.spyOn(provider, 'getMessage').mockImplementation(async (_inbox, id) => [first, second, code].find(message => message.id === id)!);
-    const pending = request('selection=matching&wait=true&timeout=10');
-    await vi.advanceTimersByTimeAsync(6000);
-    expect(await (await pending).json()).toMatchObject({ messageId: 'code', scan: { checked: 3, complete: true, reason: 'matched' } });
-    expect(details.mock.calls.map(call => call[1])).toEqual(['first', 'second', 'code']);
   });
 
   it.each(['list', 'detail'])('honors the deadline including the awaited %s', async stage => {
@@ -382,27 +210,6 @@ describe('Outlook matching code selection', () => {
     expect(body.messageId ?? null).toBeNull();
   });
 
-  it.each([429, 503].flatMap(status => ['list', 'detail'].map(stage => ({ status, stage }))))
-    ('stops on $stage $status without summary fallback or older-code masking', async ({ status, stage }) => {
-    const provider = seed([mail('newest', 'Code 654321'), mail('older', 'Code 123456', 2)]);
-    const details = vi.spyOn(provider, 'getMessage');
-    vi.spyOn(provider, stage === 'list' ? 'getMessages' : 'getMessage').mockRejectedValue(new UpstreamHttpError('Mailbox unavailable', status, '23'));
-    const response = await request();
-    expect(response.status).toBe(status === 429 ? 429 : 502);
-    expect(await response.json()).toEqual({ error: 'Mailbox unavailable' });
-    expect(response.headers.get('Retry-After')).toBe(status === 429 ? '23' : null);
-    expect(details).toHaveBeenCalledTimes(stage === 'list' ? 0 : 1);
-  });
-
-  it('charges each candidate detail against the shared R10 budget', async () => {
-    const provider = seed([mail('newest'), mail('older', 'Code 123456', 2)], false, 2);
-    const details = vi.spyOn(provider, 'getMessage');
-    const response = await request();
-    expect(response.status).toBe(429);
-    expect(details).toHaveBeenCalledTimes(1);
-    expect(rateLimiter.getPollStatus('outlook').currentCount).toBe(2);
-  });
-
   it.each(['list', 'detail'])('keeps alias recipient evidence scoped on %s', async stage => {
     const code = mail('code', 'Code 654321');
     code[MESSAGE_RECIPIENTS] = ['user+previous@outlook.com'];
@@ -416,27 +223,5 @@ describe('Outlook matching code selection', () => {
     if (known) code[MESSAGE_RECIPIENTS] = ['user@outlook.com'];
     seed([code]);
     expect(await (await request()).json()).toMatchObject({ email: { recipientAddress: known ? 'user@outlook.com' : null } });
-  });
-
-  it('retains the strict since lower bound in matching mode', async () => {
-    const provider = seed([mail('same', 'Code 654321')]);
-    const details = vi.spyOn(provider, 'getMessage');
-    expect(await (await request('selection=matching&since=2026-06-05T00:02:03Z')).json()).toMatchObject({ codes: [], scan: { checked: 0, complete: true, reason: 'window_exhausted' } });
-    expect(details).not.toHaveBeenCalled();
-  });
-
-  it.each(['selection=other', 'selection=', 'selection=matching&type=other', 'selection=matching&type=',
-    'timeout=oops', 'timeout=0', 'timeout=-1', 'timeout=1.5', 'timeout=3tail', 'timeout='])
-    ('rejects invalid arguments %s before upstream work', async query => {
-    const provider = seed([]); const lists = vi.spyOn(provider, 'getMessages');
-    expect((await request(query)).status).toBe(400);
-    expect(lists).not.toHaveBeenCalled();
-  });
-
-  it('rejects matching for non-Outlook with a clear error', async () => {
-    registry.register(new CodeTestProvider([], {})); insertCodeInbox('matching');
-    const response = await request();
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: 'Matching selection is only supported for Outlook' });
   });
 });

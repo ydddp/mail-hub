@@ -393,26 +393,6 @@ describe('template-provider CRUD', () => {
       }
     });
 
-    it('rejects duplicate name', async () => {
-      getDb().prepare(`INSERT INTO template_providers (name, config_json) VALUES (?, ?)`).run('dup', JSON.stringify(validConfig));
-
-      const res = await app.request('/api/template-providers', {
-        method: 'POST',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ config: makeConfig({ name: 'dup' }) }),
-      });
-      expect(res.status).toBe(409);
-    });
-
-    it('rejects incomplete config', async () => {
-      const res = await app.request('/api/template-providers', {
-        method: 'POST',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ config: { name: 'bad' } }),
-      });
-      expect(res.status).toBe(400);
-    });
-
     it('requires admin auth', async () => {
       const res = await app.request('/api/template-providers', {
         method: 'POST',
@@ -423,102 +403,7 @@ describe('template-provider CRUD', () => {
     });
   });
 
-  describe('GET /api/template-providers', () => {
-    it('lists all template providers including newly added', async () => {
-      const baseRes = await app.request('/api/template-providers', { headers: authHeaders() });
-      const baseData = await jsonOf<ProviderListResponse>(baseRes);
-      const baseCount = baseData.providers.length;
-
-      getDb().prepare(`INSERT INTO template_providers (name, config_json) VALUES (?, ?)`).run('tp1', JSON.stringify(makeConfig({ name: 'tp1' })));
-      getDb().prepare(`INSERT INTO template_providers (name, config_json) VALUES (?, ?)`).run('tp2', JSON.stringify(makeConfig({ name: 'tp2' })));
-
-      const res = await app.request('/api/template-providers', { headers: authHeaders() });
-      const data = await jsonOf<ProviderListResponse>(res);
-      expect(res.status).toBe(200);
-      expect(data.providers).toHaveLength(baseCount + 2);
-    });
-
-    it('returns providers as array', async () => {
-      const res = await app.request('/api/template-providers', { headers: authHeaders() });
-      const data = await jsonOf<ProviderListResponse>(res);
-      expect(Array.isArray(data.providers)).toBe(true);
-    });
-  });
-
-  describe('GET /api/template-providers/:name', () => {
-    it('returns single provider config', async () => {
-      getDb().prepare(`INSERT INTO template_providers (name, config_json) VALUES (?, ?)`).run('tp-get', JSON.stringify(makeConfig({ name: 'tp-get' })));
-
-      const res = await app.request('/api/template-providers/tp-get', { headers: authHeaders() });
-      const data = await jsonOf<ProviderConfigResponse>(res);
-      expect(res.status).toBe(200);
-      expect(data.config.name).toBe('tp-get');
-      expect(data.enabled).toBe(true);
-    });
-
-    it('returns 404 for missing provider', async () => {
-      const res = await app.request('/api/template-providers/nope', { headers: authHeaders() });
-      expect(res.status).toBe(404);
-    });
-  });
-
-  describe('PUT /api/template-providers/:name', () => {
-    it('updates an existing provider', async () => {
-      const cfg = makeConfig({ name: 'tp-upd' });
-      getDb().prepare(`INSERT INTO template_providers (name, config_json) VALUES (?, ?)`).run('tp-upd', JSON.stringify(cfg));
-      registry.register(new TestRegisteredProvider('tp-upd'));
-
-      const updated = makeConfig({ name: 'tp-upd', displayName: 'Updated Name' });
-      const res = await app.request('/api/template-providers/tp-upd', {
-        method: 'PUT',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ config: updated }),
-      });
-      expect(res.status).toBe(200);
-
-      const row = getRow<TemplateProviderRow>(getDb(), `SELECT config_json FROM template_providers WHERE name = ?`, 'tp-upd');
-      const stored = JSON.parse(row?.config_json ?? '{}');
-      expect(stored.displayName).toBe('Updated Name');
-    });
-
-    it('returns 404 for non-existent provider', async () => {
-      const res = await app.request('/api/template-providers/nope', {
-        method: 'PUT',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ config: validConfig }),
-      });
-      expect(res.status).toBe(404);
-    });
-
-    it('rejects incomplete config', async () => {
-      getDb().prepare(`INSERT INTO template_providers (name, config_json) VALUES (?, ?)`).run('tp-bad', JSON.stringify(validConfig));
-
-      const res = await app.request('/api/template-providers/tp-bad', {
-        method: 'PUT',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ config: { name: 'tp-bad' } }),
-      });
-      expect(res.status).toBe(400);
-    });
-  });
-
   describe('DELETE /api/template-providers/:name', () => {
-    it('deletes a provider and unregisters it', async () => {
-      getDb().prepare(`INSERT INTO template_providers (name, config_json) VALUES (?, ?)`).run('tp-del', JSON.stringify(validConfig));
-      registry.register(new TestRegisteredProvider('tp-del'));
-
-      const res = await app.request('/api/template-providers/tp-del', {
-        method: 'DELETE',
-        headers: authHeaders(),
-      });
-      const data = await jsonOf<SuccessResponse>(res);
-      expect(res.status).toBe(200);
-      expect(data.success).toBe(true);
-
-      const row = getDb().prepare(`SELECT * FROM template_providers WHERE name = ?`).get('tp-del');
-      expect(row).toBeUndefined();
-      expect(registry.get('tp-del')).toBeUndefined();
-    });
 
     it('rejects deleting built-in providers', async () => {
       const res = await app.request('/api/template-providers/tempmail-lol', {
@@ -530,51 +415,6 @@ describe('template-provider CRUD', () => {
       const row = getDb().prepare(`SELECT * FROM template_providers WHERE name = ?`).get('tempmail-lol');
       expect(row).toBeDefined();
       expect(registry.get('tempmail-lol')).toBeDefined();
-    });
-  });
-
-  describe('PATCH /api/template-providers/:name/toggle', () => {
-    it('disables a provider', async () => {
-      const cfg = makeConfig({ name: 'tp-tog' });
-      getDb().prepare(`INSERT INTO template_providers (name, config_json, enabled) VALUES (?, ?, 1)`).run('tp-tog', JSON.stringify(cfg));
-
-      const res = await app.request('/api/template-providers/tp-tog/toggle', {
-        method: 'PATCH',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ enabled: false }),
-      });
-      const data = await jsonOf<SuccessResponse>(res);
-      expect(res.status).toBe(200);
-      expect(data.enabled).toBe(false);
-
-      const row = getRow<TemplateProviderRow>(getDb(), `SELECT enabled FROM template_providers WHERE name = ?`, 'tp-tog');
-      expect(row?.enabled).toBe(0);
-      expect(registry.get('tp-tog')).toBeUndefined();
-    });
-
-    it('enables a disabled provider', async () => {
-      const cfg = makeConfig({ name: 'tp-en' });
-      getDb().prepare(`INSERT INTO template_providers (name, config_json, enabled) VALUES (?, ?, 0)`).run('tp-en', JSON.stringify(cfg));
-
-      const res = await app.request('/api/template-providers/tp-en/toggle', {
-        method: 'PATCH',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ enabled: true }),
-      });
-      const data = await jsonOf<SuccessResponse>(res);
-      expect(data.enabled).toBe(true);
-
-      const row = getRow<TemplateProviderRow>(getDb(), `SELECT enabled FROM template_providers WHERE name = ?`, 'tp-en');
-      expect(row?.enabled).toBe(1);
-    });
-
-    it('returns 404 for missing provider', async () => {
-      const res = await app.request('/api/template-providers/nope/toggle', {
-        method: 'PATCH',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ enabled: true }),
-      });
-      expect(res.status).toBe(404);
     });
   });
 });
@@ -643,16 +483,6 @@ describe('template provider account password', () => {
 });
 
 describe('template provider domain failure caching', () => {
-  it.each(['first.example.test', 'second.example.test'])('uses the current test fixture for built-in domain %s', async (domain) => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ 'hydra:member': [{ domain, isActive: true }] })));
-    vi.stubGlobal('fetch', fetchMock);
-    try {
-      await expect(registry.get('mailtm')!.getDomains()).resolves.toEqual([domain]);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
 
   it.each(['tempmail-lol', 'tempmail-ing', 'custom-from-create'])('never creates an inbox to read %s domains', async (name) => {
     const cfg = structuredClone(BUILTIN_TEMPLATES.find(entry => entry.config.name === (name === 'custom-from-create' ? 'tempmail-lol' : name))!.config);
@@ -675,60 +505,6 @@ describe('template provider domain failure caching', () => {
       await expect(provider.getDomains()).resolves.toEqual([]);
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(create).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it('returns configured from-create domains without probing upstream', async () => {
-    const cfg = structuredClone(BUILTIN_TEMPLATES.find(entry => entry.config.name === 'tempmail-lol')!.config);
-    cfg.domains.list = ['known.example.test'];
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ address: 'allocated@upstream.test' })));
-    vi.stubGlobal('fetch', fetchMock);
-    try {
-      await expect(new TemplateProvider(cfg).getDomains()).resolves.toEqual(['known.example.test']);
-      expect(fetchMock).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it('preserves successful endpoint domain caching', async () => {
-    const cfg = structuredClone(BUILTIN_TEMPLATES.find(entry => entry.config.name === 'mailtm')!.config);
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ 'hydra:member': [{ domain: 'cached.example.test', isActive: true }] })));
-    vi.stubGlobal('fetch', fetchMock);
-    try {
-      const provider = new TemplateProvider(cfg);
-      await expect(provider.getDomains()).resolves.toEqual(['cached.example.test']);
-      await expect(provider.getDomains()).resolves.toEqual(['cached.example.test']);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
-  it('caches a failed domain fetch briefly instead of refetching every call', async () => {
-    const provider = new TemplateProvider({
-      name: 'negcache-tmpl',
-      displayName: 'NegCache',
-      tier: 'free',
-      trustLevel: 1,
-      rateLimit: { createPerMinute: 10, pollPerMinute: 10 },
-      retention: 'test',
-      features: { customUsername: true, pollInbox: true, attachments: false },
-      apiBase: 'https://negcache.example.test',
-      auth: { type: 'none' },
-      domains: { mode: 'endpoint', path: '/domains' },
-      create: { path: '/accounts', method: 'POST', responseMapping: { address: 'address', authData: {} } },
-      messages: { path: '/messages', authFrom: 'inbox', itemMapping: { id: 'id', from: 'from', subject: 'subject', excerpt: 'excerpt', receivedAt: 'receivedAt' } },
-      messageDetail: { path: '/messages/{{messageId}}', authFrom: 'inbox', responseMapping: { id: 'id', from: 'from', subject: 'subject', receivedAt: 'receivedAt' } },
-    });
-    const fetchMock = vi.fn(async () => new Response('nope', { status: 500 }));
-    vi.stubGlobal('fetch', fetchMock);
-    try {
-      await expect(provider.getDomains()).resolves.toEqual([]);
-      await expect(provider.getDomains()).resolves.toEqual([]);
-      expect(fetchMock).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
     }

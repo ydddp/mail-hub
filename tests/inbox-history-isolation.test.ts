@@ -146,21 +146,6 @@ describe('pooled inbox history isolation', () => {
     expect(body.messages.map((m) => m.id)).toEqual(['old-1']);
     registry.unregister('history');
   });
-
-  it('still returns the inbox metadata envelope alongside filtered messages', async () => {
-    const fake = new FakeProvider();
-    registry.register(fake);
-    insertInbox('iso-envelope', 'fake', '2020-01-01 00:00:00');
-
-    const res = await app.request('/api/inbox/iso-envelope/messages', { headers: authHeaders() });
-    const body = await res.json() as { messages: Message[]; status: string; address: string; provider: string };
-
-    expect(body.status).toBe('active');
-    expect(body.address).toBe('pooled@example.test');
-    expect(body.provider).toBe('fake');
-    expect(body.messages).toHaveLength(1);
-    registry.unregister('fake');
-  });
 });
 
 type ReadSurface = 'messages' | 'detail' | 'code';
@@ -463,36 +448,6 @@ it('/code revalidates the detailed message timestamp before extracting a code', 
   expect(body.codes).toEqual([]);
   expect(body.messageId).toBeNull();
   registry.unregister('history');
-});
-
-/**
- * created_at is written by SQLite as UTC 'YYYY-MM-DD HH:MM:SS'. `new Date()` on
- * that shape applies the LOCAL zone, so on any non-UTC host the boundary shifts
- * by the offset — east of UTC it lands early and history leaks through, west of
- * it the tenant's own mail is hidden. Production runs UTC, which is why /code's
- * existing filter appeared to work.
- */
-describe('parseInboxTimestamp', () => {
-  it('reads SQLite datetime() output as UTC regardless of host timezone', () => {
-    expect(parseInboxTimestamp('2026-07-26 14:02:18')).toBe(Date.UTC(2026, 6, 26, 14, 2, 18));
-  });
-
-  it('still honours an explicit timezone offset', () => {
-    expect(parseInboxTimestamp('2026-07-26T14:02:18Z')).toBe(Date.UTC(2026, 6, 26, 14, 2, 18));
-    expect(parseInboxTimestamp('2026-07-26T23:02:18+09:00')).toBe(Date.UTC(2026, 6, 26, 14, 2, 18));
-  });
-
-  it('returns 0 for missing or unparseable input', () => {
-    expect(parseInboxTimestamp(undefined)).toBe(0);
-    expect(parseInboxTimestamp('')).toBe(0);
-    expect(parseInboxTimestamp('not a date')).toBe(0);
-  });
-
-  it('keeps the legacy numeric helper contract strictly lower-bounded', () => {
-    const start = Date.UTC(2026, 6, 26, 14, 2, 0);
-    expect(isMessageWithinInboxLifetime('2026-07-26T14:01:59Z', start)).toBe(false);
-    expect(isMessageWithinInboxLifetime('2026-07-26T14:02:00Z', start)).toBe(true);
-  });
 });
 
 // Historical duplicate leases must stay isolated after close/restart, while

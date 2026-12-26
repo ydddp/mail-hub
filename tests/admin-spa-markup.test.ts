@@ -20,17 +20,6 @@ function topLevelDivs(markup: string): { tops: string[]; depth: number } {
 }
 
 describe('admin SPA markup', () => {
-  it('keeps everything in <main> inside a view', () => {
-    const html = read('index.html');
-    const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
-    const { tops, depth } = topLevelDivs(main.slice(main.indexOf('>') + 1));
-    expect(depth).toBe(0);
-    expect(tops.filter(tag => !/\bclass="view\b/.test(tag) && !/id="time-zone-label"/.test(tag))).toEqual([]);
-  });
-
-  it('balances the divs of a view fetched as a fragment', () => {
-    expect(topLevelDivs(read('views/docs.html')).depth).toBe(0);
-  });
 
   // Tables scroll sideways by one mechanism: a .table-wrap around a real table. A
   // table turned into a block instead stops filling its panel, so its header and

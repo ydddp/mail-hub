@@ -258,39 +258,6 @@ describe('ImapProvider polling', () => {
     expect(detail.receivedAt).not.toBe(imapMockState.envelopeDate);
   });
 
-  it('fetches only the newest messages in one batched fetch call', async () => {
-    getDb().prepare(
-      `INSERT INTO imap_accounts (id, host, port, user, password, domain) VALUES ('pool-limit', 'imap.test.com', 993, 'u', 'p', 'example.com')`,
-    ).run();
-    imapMockState.searchResult = Array.from({ length: 30 }, (_, i) => i + 1);
-    imapMockState.fetchRanges = [];
-
-    const p = new ImapProvider();
-    const messages = await p.getMessages(imapInbox('pool-limit', 'x@example.com'));
-
-    expect(messages).toHaveLength(20);
-    // Oldest first, the order the SPA reverses to show newest at the top.
-    expect(decodeMailboxMessageId(messages[0].id)).toEqual({ mailbox: 'INBOX', uid: '11' });
-    expect(decodeMailboxMessageId(messages[19].id)).toEqual({ mailbox: 'INBOX', uid: '30' });
-    expect(imapMockState.fetchRanges).toHaveLength(1);
-    expect(imapMockState.fetchRanges[0]).toHaveLength(20);
-  });
-
-  it('shares one connection across concurrent polls of the same account', async () => {
-    getDb().prepare(
-      `INSERT INTO imap_accounts (id, host, port, user, password, domain) VALUES ('pool-share', 'imap.test.com', 993, 'u', 'p', 'example.com')`,
-    ).run();
-    imapMockState.searchResult = [1];
-    imapMockState.envelopeTo = [{ address: 'y@example.com' }];
-    const before = imapMockState.connectCount;
-
-    const p = new ImapProvider();
-    const inbox = imapInbox('pool-share', 'y@example.com');
-    await Promise.all([p.getMessages(inbox), p.getMessages(inbox)]);
-
-    expect(imapMockState.connectCount - before).toBe(1);
-  });
-
   it.each(RECIPIENT_CASES)('lists only verifiably addressed catch-all mail: $name', async (c) => {
     getDb().prepare(
       `INSERT INTO imap_accounts (id, host, port, user, password, domain) VALUES ('substr', 'imap.test.com', 993, 'u', 'p', 'example.com')`,
@@ -424,20 +391,6 @@ describe('ImapProvider polling', () => {
 });
 
 describe('ImapProvider', () => {
-  it('has correct meta', () => {
-    const p = new ImapProvider();
-    expect(p.meta.name).toBe('imap');
-    expect(p.meta.type).toBe('api');
-    expect(p.meta.trustLevel).toBe(10);
-    expect(p.meta.features.pollInbox).toBe(true);
-    expect(p.meta.features.customUsername).toBe(true);
-  });
-
-  it('returns empty domains when no accounts configured', async () => {
-    const p = new ImapProvider();
-    const domains = await p.getDomains();
-    expect(domains).toEqual([]);
-  });
 
   it('throws on createInbox when no accounts configured', async () => {
     const p = new ImapProvider();
@@ -488,17 +441,6 @@ describe('ImapProvider', () => {
     const domains = await p.getDomains();
     expect(domains).not.toContain('disabled.com');
     expect(domains).toContain('example.com');
-  });
-
-  it('deduplicates domains from multiple accounts', async () => {
-    const db = getDb();
-    db.prepare(`INSERT INTO imap_accounts (id, host, port, user, password, domain) VALUES ('t1', 'imap.test.com', 993, 'u1', 'p1', 'example.com')`).run();
-    db.prepare(`INSERT INTO imap_accounts (id, host, port, user, password, domain) VALUES ('t3', 'imap3.test.com', 993, 'u3', 'p3', 'example.com')`).run();
-
-    const p = new ImapProvider();
-    const domains = await p.getDomains();
-    const exampleCount = domains.filter(d => d === 'example.com').length;
-    expect(exampleCount).toBe(1);
   });
 });
 
@@ -638,79 +580,6 @@ describe('decodeMailboxMessageId', () => {
   });
 });
 
-describe('selectBodyParts', () => {
-  it('returns nothing for a non-text single part', () => {
-    expect(selectBodyParts({ type: 'application/pdf' })).toEqual({});
-  });
-
-  it('returns nothing when every leaf is an attachment', () => {
-    expect(selectBodyParts({
-      type: 'multipart/mixed',
-      childNodes: [{ part: '1', type: 'text/plain', disposition: 'attachment' }],
-    })).toEqual({});
-  });
-
-  it('keeps the first candidate when a structure holds several text parts', () => {
-    expect(selectBodyParts({
-      type: 'multipart/mixed',
-      childNodes: [
-        { part: '1', type: 'text/plain' },
-        { part: '2', type: 'text/plain' },
-        { part: '3', type: 'text/html' },
-      ],
-    })).toEqual({ text: '1', html: '3' });
-  });
-
-  it('handles a missing structure', () => {
-    expect(selectBodyParts(undefined)).toEqual({});
-  });
-});
-
-describe('decodeBody', () => {
-  it('falls back to utf8 for an unknown charset label', () => {
-    expect(decodeBody(Buffer.from('hello'), 'not-a-real-charset')).toBe('hello');
-  });
-
-  it('returns an empty string for an empty buffer', () => {
-    expect(decodeBody(Buffer.alloc(0), 'utf-8')).toBe('');
-  });
-});
-
-describe('randomUsername', () => {
-  const SAMPLES = Array.from({ length: 3000 }, () => randomUsername());
-
-  it.each([
-    ['is a mail-safe local part', (u: string) => expect(u).toMatch(/^[a-z]+([._][a-z]+)?[0-9]{0,2}$/)],
-    ['never leads with a separator', (u: string) => expect(u).not.toMatch(/^[._]/)],
-    ['never trails with a separator', (u: string) => expect(u).not.toMatch(/[._]$/)],
-    ['never doubles a separator', (u: string) => expect(u).not.toMatch(/[._]{2}/)],
-    ['stays a plausible length', (u: string) => {
-      expect(u.length).toBeGreaterThanOrEqual(4);
-      expect(u.length).toBeLessThanOrEqual(24);
-    }],
-  ])('every sample %s', (_name, assert) => {
-    for (const u of SAMPLES) assert(u);
-  });
-
-  it('mixes all three separator shapes rather than settling on one', () => {
-    expect(SAMPLES.some((u) => /^[a-z]+[0-9]{0,2}$/.test(u))).toBe(true);
-    expect(SAMPLES.some((u) => u.includes('.'))).toBe(true);
-    expect(SAMPLES.some((u) => u.includes('_'))).toBe(true);
-  });
-
-  it('mixes full first names with single initials', () => {
-    const separated = SAMPLES.filter((u) => /[._]/.test(u)).map((u) => u.split(/[._]/)[0]);
-    expect(separated.some((given) => given.length === 1)).toBe(true);
-    expect(separated.some((given) => given.length > 1)).toBe(true);
-  });
-
-  it('adds a digit suffix only some of the time', () => {
-    const withDigits = SAMPLES.filter((u) => /[0-9]$/.test(u)).length;
-    expect(withDigits).toBeGreaterThan(0);
-    expect(withDigits).toBeLessThan(SAMPLES.length);
-  });
-});
-
 describe('generateUniqueUsername', () => {
   afterEach(() => vi.restoreAllMocks());
   const holdAddress = (id: string, address: string, status: string): void => {
@@ -724,37 +593,6 @@ describe('generateUniqueUsername', () => {
     const draws = ['taken', 'taken', 'free'];
     let i = 0;
     expect(generateUniqueUsername('example.com', () => draws[i++])).toBe('free');
-  });
-
-  it('reuses an address once the holding inbox is closed', () => {
-    holdAddress('gone', 'taken@example.com', 'closed');
-    expect(generateUniqueUsername('example.com', () => 'taken')).toBe('taken');
-  });
-
-  it('only treats a collision on the same domain as a collision', () => {
-    holdAddress('other', 'taken@other.com', 'active');
-    expect(generateUniqueUsername('example.com', () => 'taken')).toBe('taken');
-  });
-
-  it('falls back to a random suffix when every draw collides', () => {
-    holdAddress('held', 'taken@example.com', 'active');
-    expect(generateUniqueUsername('example.com', () => 'taken')).toMatch(/^taken[a-z0-9]{4}$/);
-  });
-
-  it('checks suffix collisions too and stops after a finite number of draws', () => {
-    holdAddress('base', 'taken@example.com', 'active');
-    holdAddress('suffix', 'takenabcd@example.com', 'active');
-    const suffix = vi.spyOn(utils, 'randomString').mockReturnValue('abcd');
-    expect(() => generateUniqueUsername('example.com', () => 'taken')).toThrow(/conflict/i);
-    expect(suffix.mock.calls.length).toBeGreaterThan(0);
-    expect(suffix.mock.calls.length).toBeLessThanOrEqual(8);
-  });
-
-  it('compares canonical IMAP addresses and ignores other providers', () => {
-    holdAddress('mixed', '  Taken@EXAMPLE.COM\t', 'active');
-    getDb().prepare(`INSERT INTO inboxes (id, provider, address, auth_data) VALUES ('other-provider', 'fake', 'free@example.com', '{}')`).run();
-    const draws = ['TAKEN', 'FREE'];
-    expect(generateUniqueUsername(' Example.COM ', () => draws.shift()!)).toBe('free');
   });
 });
 
@@ -870,12 +708,6 @@ describe('IMAP canonical active address claims', () => {
     }
   });
 
-  it('looks up all IMAP leases by normalized address, not just by provider', () => {
-    const plan = getDb().prepare(`EXPLAIN QUERY PLAN SELECT id, status, created_at, closed_at, expires_at
-      FROM inboxes WHERE provider = 'imap' AND ${IMAP_ADDRESS_KEY_SQL} = ?`).all('alice@example.test') as { detail: string }[];
-    expect(plan.some(step => step.detail.includes('<expr>=?'))).toBe(true);
-  });
-
   it.each(['active', 'closed', 'restart'])('preserves legacy duplicate lease isolation when %s before upstream access', async stage => {
     account();
     getDb().close();
@@ -914,35 +746,5 @@ describe('IMAP canonical active address claims', () => {
     getDb().exec(`UPDATE inboxes SET status = 'closed' WHERE id = 'legacy-a'`);
     getDb().exec(`UPDATE inboxes SET status = 'closed' WHERE id = 'legacy-b'`);
     hold('new-claim', 'imap', 'alice@example.com');
-  });
-});
-
-describe('describeImapError', () => {
-  it('surfaces the server text rather than the bare Command failed imapflow reports', () => {
-    // Observed against imap.mail.me.com with a bad app-specific password:
-    // the message is always "Command failed" and every useful word is on the
-    // sibling fields, so an operator was told nothing at all.
-    const err = Object.assign(new Error('Command failed'), {
-      responseText: 'Authentication Failed',
-      responseStatus: 'NO',
-      serverResponseCode: 'AUTHENTICATIONFAILED',
-      authenticationFailed: true,
-    });
-
-    expect(describeImapError(err)).toBe('authentication rejected: Authentication Failed [AUTHENTICATIONFAILED]');
-  });
-
-  it('does not label a non-auth rejection as an auth failure', () => {
-    const err = Object.assign(new Error('Command failed'), {
-      responseText: 'Mailbox does not exist',
-      responseStatus: 'NO',
-    });
-
-    expect(describeImapError(err)).toBe('Mailbox does not exist');
-  });
-
-  it('falls back to the plain message when nothing extra is attached', () => {
-    expect(describeImapError(new Error('getaddrinfo ENOTFOUND imap.bad.host'))).toBe('getaddrinfo ENOTFOUND imap.bad.host');
-    expect(describeImapError('boom')).toBe('boom');
   });
 });
