@@ -2,13 +2,13 @@
 .sidebar{width:60px;padding:14px 0;border-right:1px solid var(--border);background:var(--bg2);display:flex;flex-direction:column;align-items:center;gap:2px;flex-shrink:0;position:relative;z-index:10}
 .brand{display:flex;align-items:center;gap:10px;margin-bottom:20px;flex-shrink:0}
 .brand-name{display:none;font-size:var(--text-md);font-weight:var(--fw-semibold);white-space:nowrap}
-.logo-icon{width:34px;height:34px;background:var(--emerald);border-radius:9px;display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--accent-contrast);cursor:default}
+.logo-icon{width:34px;height:34px;background:var(--emerald);border-radius:var(--radius-md);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--accent-contrast);cursor:default}
 /* One --bg3 block marks the current item and slides
    between items. syncNavInd() measures and places it. */
-.nav-ind{position:absolute;top:0;left:0;width:0;height:0;border-radius:9px;background:var(--bg3);pointer-events:none;opacity:0}
+.nav-ind{position:absolute;top:0;left:0;width:0;height:0;border-radius:var(--radius-md);background:var(--bg3);pointer-events:none;opacity:0}
 .nav-ind.ready{opacity:1}
 .tooltip-wrap{position:relative;flex-shrink:0}
-.nav-icon{position:relative;z-index:1;width:38px;height:38px;display:flex;align-items:center;justify-content:center;border-radius:9px;cursor:pointer;transition:color var(--dur-fast) var(--ease-out),transform var(--dur-quick) var(--ease-out);color:var(--text2)}
+.nav-icon{position:relative;z-index:1;width:38px;height:38px;display:flex;align-items:center;justify-content:center;border-radius:var(--radius-md);cursor:pointer;transition:color var(--dur-fast) var(--ease-out),transform var(--dur-quick) var(--ease-out);color:var(--text2)}
 .nav-icon:focus-visible{outline:none;box-shadow:var(--focus-ring)}
 .nav-icon:hover{color:var(--text)}
 .nav-icon:active{transform:scale(.96)}
@@ -54,8 +54,8 @@
   :root.nav-rail .sidebar .brand-name,:root.nav-rail .sidebar .nav-group-title{display:none}
   :root.nav-rail .sidebar .nav-sep{display:block;margin:8px 0 8px 7px}
   :root.nav-rail .sidebar .tooltip-wrap{width:auto}
-  :root.nav-rail .sidebar .nav-icon{width:38px;height:38px;padding:0;justify-content:center;border-radius:9px}
-  :root.nav-rail .sidebar .nav-ind{border-radius:9px}
+  :root.nav-rail .sidebar .nav-icon{width:38px;height:38px;padding:0;justify-content:center;border-radius:var(--radius-md)}
+  :root.nav-rail .sidebar .nav-ind{border-radius:var(--radius-md)}
   :root.nav-rail .sidebar .sidebar-bottom{flex-direction:column;flex-wrap:nowrap;align-items:flex-start;padding-top:0}
   :root.nav-rail .sidebar .sidebar-bottom > .tooltip-wrap{width:auto;margin-top:0}
   :root.nav-rail .sidebar .sidebar-bottom > .tooltip-wrap > .nav-icon{width:38px}

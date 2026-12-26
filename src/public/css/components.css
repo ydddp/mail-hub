@@ -37,12 +37,12 @@ th:has(> input[type=checkbox]),td:has(> input[type=checkbox]){width:40px;padding
 tr:hover td{background:var(--row-hover)}
 .mono{font-family:var(--font-mono);font-size:var(--text-base);color:var(--text);letter-spacing:-.2px}
 .target{display:inline-flex;align-items:center;gap:5px;color:var(--text)}
-.target-icon{width:18px;height:18px;border-radius:4px;background:var(--bg3);display:flex;align-items:center;justify-content:center;font-size:var(--text-sm);font-weight:var(--fw-semibold);color:var(--text3)}
+.target-icon{width:18px;height:18px;border-radius:var(--radius-xs);background:var(--bg3);display:flex;align-items:center;justify-content:center;font-size:var(--text-sm);font-weight:var(--fw-semibold);color:var(--text3)}
 .time{font-size:var(--text-base);color:var(--text2);font-family:var(--font-mono);white-space:nowrap}
 
 /* ─── Badges ─── */
 /* Grey is the normal state; colour only for done, attention, failure. */
-.badge{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:6px;font-size:var(--text-sm);font-weight:var(--fw-medium);line-height:1;white-space:nowrap;background:var(--bg3);color:var(--text2)}
+.badge{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:var(--radius-sm);font-size:var(--text-sm);font-weight:var(--fw-medium);line-height:1;white-space:nowrap;background:var(--bg3);color:var(--text2)}
 .badge-warn{background:var(--amber-dim);color:var(--amber)}
 .badge-bad{background:var(--rose-dim);color:var(--rose)}
 .dot{width:6px;height:6px;border-radius:50%;flex-shrink:0}
@@ -90,9 +90,9 @@ a.btn{text-decoration:none}
 /* ─── Toggle (terminal-switch style) ─── */
 .toggle{position:relative;width:34px;height:20px;cursor:pointer;display:inline-block;vertical-align:middle}
 .toggle input{position:absolute;opacity:0;width:0;height:0;pointer-events:none}
-.toggle-track{position:absolute;inset:0;background:var(--bg3);border:1px solid var(--border);border-radius:5px;transition:background .18s ease,border-color .18s ease}
+.toggle-track{position:absolute;inset:0;background:var(--bg3);border:1px solid var(--border);border-radius:var(--radius-xs);transition:background .18s ease,border-color .18s ease}
 .toggle input:checked+.toggle-track{background:var(--emerald);border-color:var(--emerald)}
-.toggle-thumb{position:absolute;top:50%;left:0;width:12px;height:12px;background:var(--text2);border-radius:3px;transform:translate(3px,-50%);transition:transform .18s cubic-bezier(.4,0,.2,1),background .18s ease;pointer-events:none;will-change:transform}
+.toggle-thumb{position:absolute;top:50%;left:0;width:12px;height:12px;background:var(--text2);border-radius:var(--radius-xs);transform:translate(3px,-50%);transition:transform .18s cubic-bezier(.4,0,.2,1),background .18s ease;pointer-events:none;will-change:transform}
 .toggle input:checked~.toggle-thumb{transform:translate(19px,-50%);background:var(--accent-contrast)}
 .toggle:hover .toggle-track{border-color:var(--border2)}
 .toggle:hover input:checked+.toggle-track{border-color:var(--emerald)}
@@ -118,7 +118,7 @@ a.btn{text-decoration:none}
 .settings-shortcuts{padding:12px 16px}
 .shortcut-row{display:flex;align-items:center;gap:10px;margin:6px 0;font-size:var(--text-base)}
 .shortcut-help{margin-top:8px;font-size:var(--text-sm);color:var(--text3)}
-.key-cap{min-width:40px;text-align:center;padding:2px 8px;border:1px solid var(--border);border-radius:4px;background:var(--bg3);font-size:var(--text-sm);font-weight:var(--fw-medium)}
+.key-cap{min-width:40px;text-align:center;padding:2px 8px;border:1px solid var(--border);border-radius:var(--radius-xs);background:var(--bg3);font-size:var(--text-sm);font-weight:var(--fw-medium)}
 .shortcut-help .key-cap{min-width:0;padding:1px 4px;font-weight:inherit}
 .copy-field{width:100%;user-select:all}
 .version-cell{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -164,7 +164,7 @@ select{cursor:pointer}
    content width and the row scrolls. The underline follows the label, not the cell. */
 .card-tab{flex:1 1 0;min-width:max-content;display:flex;align-items:center;justify-content:center;height:48px;padding:0 16px;border:0;background:none;font:inherit;font-size:var(--text-md);font-weight:var(--fw-medium);color:var(--text2);white-space:nowrap;cursor:pointer;transition:color var(--dur-fast) var(--ease-out)}
 .card-tab:hover,.card-tab[aria-selected="true"]{color:var(--text)}
-.card-tab:focus-visible{outline-offset:-2px;border-radius:4px}
+.card-tab:focus-visible{outline-offset:-2px;border-radius:var(--radius-xs)}
 .collapsible[data-fold="closed"] .card-tab[aria-selected="true"]:not(:hover){color:var(--text2)}
 .card-tab-ind{position:absolute;left:0;bottom:0;width:0;height:2px;border-radius:1px;background:var(--emerald);pointer-events:none;transition:opacity var(--dur-fast) var(--ease-out)}
 .collapsible[data-fold="closed"] .card-tab-ind{opacity:0}
@@ -222,7 +222,7 @@ select{cursor:pointer}
    click moves it immediately, before the fetch resolves, so the switch responds
    at once and the new content fades in when it arrives. */
 .scope-tabs{position:relative;display:inline-flex;gap:4px;background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius);padding:3px}
-.scope-ind{position:absolute;top:3px;bottom:3px;left:0;width:0;background:var(--bg2);border-radius:calc(var(--radius) - 3px);box-shadow:0 1px 2px rgba(0,0,0,.07);transition:left var(--dur-spring-smooth) var(--spring-smooth),width var(--dur-spring-smooth) var(--spring-smooth);pointer-events:none}
+.scope-ind{position:absolute;top:3px;bottom:3px;left:0;width:0;background:var(--bg2);border-radius:calc(var(--radius) - 3px);box-shadow:var(--shadow-scope);transition:left var(--dur-spring-smooth) var(--spring-smooth),width var(--dur-spring-smooth) var(--spring-smooth);pointer-events:none}
 .scope-tab{position:relative;z-index:1;border:none;background:none;color:var(--text3);font-size:var(--text-base);padding:4px 12px;border-radius:calc(var(--radius) - 3px);cursor:pointer;font-family:inherit;transition:color var(--dur-fast) var(--ease-out)}
 .scope-tab:hover{color:var(--text2)}
 .scope-tab.active{color:var(--text);font-weight:var(--fw-medium)}

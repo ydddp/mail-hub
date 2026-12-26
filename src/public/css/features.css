@@ -5,7 +5,7 @@
 .provider-section-title::before{content:'';width:6px;height:6px;border-radius:50%;background:var(--text3)}
 .provider-section-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;align-items:start}
 .provider-col{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px}
-.provider-card{background:var(--bg2);border:1px solid var(--border);border-radius:9px;padding:16px;transition:border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out),opacity var(--dur-fast) var(--ease-out);position:relative}
+.provider-card{background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius-md);padding:16px;transition:border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out),opacity var(--dur-fast) var(--ease-out);position:relative}
 .provider-card:hover{border-color:var(--border2)}
 .provider-card.disabled{opacity:.45}
 .provider-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border);gap:10px}
@@ -33,7 +33,7 @@
    under a finger and buttons on the row keep working. Lift and settle share
    one duration/curve: lift fades the shadow in, settle slides the row into
    its slot and fades the shadow back out. */
-.dispatch-grip{display:inline-flex;align-items:center;justify-content:center;width:18px;height:22px;color:var(--text3);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;flex-shrink:0;border-radius:4px}
+.dispatch-grip{display:inline-flex;align-items:center;justify-content:center;width:18px;height:22px;color:var(--text3);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;flex-shrink:0;border-radius:var(--radius-xs)}
 .dispatch-grip svg{width:14px;height:14px;fill:currentColor}
 .dispatch-grip:hover{color:var(--text2);background:var(--border)}
 .dispatch-list.sorting,.dispatch-list.sorting .dispatch-grip{cursor:grabbing}
@@ -96,7 +96,7 @@
    no max-height: it would also cap the resize handle, and the handle is the
    whole point of being able to drag a long mail open. */
 .msg-body{font-size:var(--text-md);line-height:1.6;min-height:120px;overflow:auto;resize:vertical}
-.msg-body iframe{width:100%;border:none;background:#fff;border-radius:4px;display:block}
+.msg-body iframe{width:100%;border:none;background:#fff;border-radius:var(--radius-xs);display:block}
 
 /* ─── Inboxes: list mode ⇄ detail mode ───
    The detail panel used to render BELOW a create form and a 20-row table, so
@@ -119,7 +119,7 @@
 .crumb:hover .crumb-arrow{transform:translateX(-3px)}
 
 /* Gmail alias rules: a toggle card per rule. */
-.gmail-rule{padding:12px;border:2px solid var(--border);background:var(--bg2);border-radius:8px;cursor:pointer;transition:var(--transition)}
+.gmail-rule{padding:12px;border:2px solid var(--border);background:var(--bg2);border-radius:var(--radius-md);cursor:pointer;transition:var(--transition)}
 .gmail-rule.is-on{border-color:var(--emerald);background:var(--emerald-dim)}
 .gmail-rule-name{margin-bottom:4px;font-size:var(--text-md);font-weight:var(--fw-semibold);color:var(--text2)}
 .gmail-rule.is-on .gmail-rule-name{color:var(--emerald)}

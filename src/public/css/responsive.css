@@ -20,7 +20,7 @@ tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--emerald)}
 @media(max-width:600px){
   /* App layout: sidebar becomes bottom nav */
   .app{flex-direction:column}
-  .sidebar{width:100%;height:58px;flex-direction:row;padding:0 8px;border-right:none;border-top:1px solid var(--border);position:fixed;bottom:0;left:0;right:0;z-index:100;justify-content:space-around;overflow:hidden;gap:0;box-shadow:0 -8px 24px rgba(0,0,0,.16)}
+  .sidebar{width:100%;height:58px;flex-direction:row;padding:0 8px;border-right:none;border-top:1px solid var(--border);position:fixed;bottom:0;left:0;right:0;z-index:100;justify-content:space-around;overflow:hidden;gap:0;box-shadow:var(--shadow-mobile-nav)}
   .brand,.nav-ind{display:none}
   .nav-icon.active{background:var(--bg3)}
   .nav-sep{display:none}
@@ -37,7 +37,7 @@ tr.row-selected td:first-child{box-shadow:inset 3px 0 0 var(--emerald)}
   .page-stats{margin-left:0}
   /* The tab row stays one line and scrolls inside itself; the fold toggle keeps its place. */
   .panel-header:has(> .card-tabs){flex-wrap:nowrap}
-  input:not([type=checkbox]):not([type=radio]),.textarea{font-size:16px}
+  input:not([type=checkbox]):not([type=radio]),.textarea{font-size:var(--text-lg)}
 
   /* Page header: stack vertically */
   .page-header{flex-direction:column;align-items:stretch;gap:10px;margin-bottom:16px}
