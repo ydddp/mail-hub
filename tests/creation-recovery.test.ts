@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getDb, getRow, initDb } from '../src/db.js';
 import { dispatch } from '../src/dispatcher.js';
-import { isTransientUpstreamError, NoAssetCreatedError, TemplateCreationRecoveryError } from '../src/errors.js';
-import { creationConfigFingerprint } from '../src/creation-recovery.js';
+import { NoAssetCreatedError, TemplateCreationRecoveryError } from '../src/errors.js';
 import { rateLimiter } from '../src/rate-limiter.js';
 import { BUILTIN_TEMPLATES } from '../src/providers/builtin-templates.js';
 import { registry } from '../src/providers/registry.js';

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getDb, initDb } from '../src/db.js';
-import { OutlookProvider, buildAliasAddress, fetchAccountMailbox, fetchAccountMessage, stripPlusTag } from '../src/providers/outlook.js';
+import { getDb } from '../src/db.js';
+import { OutlookProvider, fetchAccountMailbox, fetchAccountMessage, stripPlusTag } from '../src/providers/outlook.js';
 import { app, authHeaders, jsonHeaders } from './helpers/http.js';
 
 afterEach(() => vi.unstubAllGlobals());

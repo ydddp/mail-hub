@@ -3,7 +3,6 @@ import { BUILTIN_TEMPLATES } from '../src/providers/builtin-templates.js';
 import { getDb, getRow } from '../src/db.js';
 import { registry } from '../src/providers/registry.js';
 import { registerAllProviders } from '../src/providers/index.js';
-import { BaseProvider, type InboxData, type Message, type MessageDetail, type ProviderMeta } from '../src/providers/base.js';
 import { TemplateProvider, type TemplateProviderConfig } from '../src/providers/template-provider.js';
 import { app, authHeaders, jsonHeaders, jsonOf } from './helpers/http.js';
 import { MessageNotFoundError, TemplateCreationRecoveryError, UpstreamHttpError } from '../src/errors.js';
@@ -308,32 +307,7 @@ function makeConfig(overrides: Partial<TemplateProviderConfig> = {}) {
 }
 
 interface SuccessResponse { success: boolean; name?: string; enabled?: boolean }
-interface ProviderListResponse { providers: TemplateProviderConfig[] }
-interface ProviderConfigResponse { config: TemplateProviderConfig; enabled: boolean }
 interface TemplateProviderRow { enabled: number; config_json: string }
-
-class TestRegisteredProvider extends BaseProvider {
-  meta: ProviderMeta = {
-    name: '',
-    displayName: 'Test registered provider',
-    type: 'api',
-    tier: 'free',
-    trustLevel: 1,
-    rateLimit: { createPerMinute: 1, pollPerMinute: 1 },
-    retention: 'test',
-    features: { customUsername: false, pollInbox: true, realtime: false, attachments: false },
-  };
-
-  constructor(name: string) {
-    super();
-    this.meta.name = name;
-  }
-
-  async getDomains(): Promise<string[]> { return []; }
-  async createInbox(): Promise<InboxData> { throw new Error('not implemented'); }
-  async getMessages(): Promise<Message[]> { return []; }
-  async getMessage(): Promise<MessageDetail> { throw new Error('not implemented'); }
-}
 
 describe('template-provider CRUD', () => {
   describe('POST /api/template-providers', () => {

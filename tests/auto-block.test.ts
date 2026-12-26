@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { getDb, getRow } from '../src/db.js';
-import { app, authHeaders, jsonHeaders, jsonOf } from './helpers/http.js';
+import { getDb } from '../src/db.js';
+import { app, jsonHeaders, jsonOf } from './helpers/http.js';
 
 interface ReportResponse {
   action: 'stats_updated' | 'fail_recorded' | 'auto_blocked';

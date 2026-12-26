@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
-import { assertTestPath, removeTestPath } from './helpers/test-storage.js';
+import { existsSync, writeFileSync } from 'fs';
+import { assertTestPath } from './helpers/test-storage.js';
 import { getDb } from '../src/db.js';
 
 const authState = vi.hoisted(() => ({
@@ -48,8 +48,6 @@ vi.mock('icloudjs', () => {
 
 const { beginSrpLogin, completeSrpLogin, trustTokenPath: rawTrustTokenPath, markAccountDeleted, deleteTrustToken, __resetDeleteTombstonesForTest } = await import('../src/providers/icloud-auth.js');
 const trustTokenPath = (appleId: string) => assertTestPath(rawTrustTokenPath(appleId));
-const { runRefillOnce } = await import('../src/providers/icloud-pool.js');
-const { setSetting } = await import('../src/db.js');
 
 beforeEach(() => {
   authState.status = 'MfaRequested';

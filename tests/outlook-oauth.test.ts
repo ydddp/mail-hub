@@ -32,12 +32,6 @@ vi.mock('imapflow', () => {
 
 const THUNDERBIRD_CLIENT_ID = '9e5f94bc-e8a4-4e73-b8be-63364c29d753';
 const THUNDERBIRD_REDIRECT_URI = 'https://localhost';
-const THUNDERBIRD_SCOPES = [
-  'https://outlook.office.com/IMAP.AccessAsUser.All',
-  'https://outlook.office.com/POP.AccessAsUser.All',
-  'https://outlook.office.com/SMTP.Send',
-  'offline_access',
-].join(' ');
 
 function insertBareAccount(email = 'bare@outlook.com'): void {
   getDb().prepare(

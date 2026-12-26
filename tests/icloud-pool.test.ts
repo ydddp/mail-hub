@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { getDb } from '../src/db.js';
-import { IcloudProvider, inCooldown, setCooldown, clearCooldown, reconcileAccount, reapOrphanedAddresses } from '../src/providers/icloud.js';
+import { IcloudProvider, inCooldown, setCooldown, reconcileAccount, reapOrphanedAddresses } from '../src/providers/icloud.js';
 import { MAILHUB_HME_LABEL } from '../src/providers/icloud-client.js';
 
 function seed(id = 'acc-1'): void {

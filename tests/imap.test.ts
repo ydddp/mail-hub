@@ -5,22 +5,17 @@ import { config } from '../src/config.js';
 import { hashApiKey } from '../src/crypto.js';
 import { assertTestPath } from './helpers/test-storage.js';
 import * as usernames from '../src/username-generator.js';
-import * as utils from '../src/utils.js';
 import { ImapProvider, generateUniqueUsername } from '../src/providers/imap.js';
 import * as imapProvider from '../src/providers/imap.js';
 import { MessageNotFoundError } from '../src/errors.js';
 import {
-  decodeBody,
   decodeMailboxMessageId,
-  describeImapError,
   encodeMailboxMessageId,
   fetchMessageDetail,
   fetchMessageDetailAcrossMailboxes,
   fetchMessagesAcrossMailboxes,
   fetchMessagesBySearch,
-  selectBodyParts,
 } from '../src/providers/imap-core.js';
-import { randomUsername } from '../src/username-generator.js';
 import type { InboxData } from '../src/providers/base.js';
 import { app, authHeaders, jsonHeaders } from './helpers/http.js';
 

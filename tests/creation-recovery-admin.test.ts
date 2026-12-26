@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hashApiKey } from '../src/crypto.js';
-import { getDb, getRow, initDb } from '../src/db.js';
+import { getDb, getRow } from '../src/db.js';
 import { BUILTIN_TEMPLATES } from '../src/providers/builtin-templates.js';
 import { registry } from '../src/providers/registry.js';
 import { TemplateProvider, type TemplateProviderConfig } from '../src/providers/template-provider.js';

@@ -3,9 +3,7 @@ import { getDb } from '../src/db.js';
 import { BaseProvider, type InboxData, type Message, type MessageDetail, type ProviderMeta } from '../src/providers/base.js';
 import { registry } from '../src/providers/registry.js';
 import { app, authHeaders } from './helpers/http.js';
-import { MessageNotFoundError, UpstreamHttpError } from '../src/errors.js';
 import { MESSAGE_RECIPIENTS } from '../src/providers/base.js';
-import { rateLimiter } from '../src/rate-limiter.js';
 
 class CodeTestProvider extends BaseProvider {
   meta: ProviderMeta = {

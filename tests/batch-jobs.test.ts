@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { app, authHeaders, jsonHeaders } from './helpers/http.js';
-import { getDb, initDb, setSetting } from '../src/db.js';
+import { getDb, setSetting } from '../src/db.js';
 import { hashApiKey } from '../src/crypto.js';
 import { cleanupExpired } from '../src/app.js';
-import { startBatchJob } from '../src/batch-jobs.js';
 
 const cases = [
   ['outlook/check', 'outlook-check'],

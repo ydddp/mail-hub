@@ -7,18 +7,6 @@ import { spaFiles } from './helpers/spa-source.js';
 // of it lands directly in <main>, outside every .view, and shows on all views.
 const read = (path: string) => readFileSync(resolve(process.cwd(), 'src/public', path), 'utf8');
 
-/** The opening tags of the top-level <div>s in `markup`, and the depth left at its end. */
-function topLevelDivs(markup: string): { tops: string[]; depth: number } {
-  const tops: string[] = [];
-  let depth = 0;
-  for (const tag of markup.matchAll(/<(\/?)div\b[^>]*>/g)) {
-    if (tag[1]) { depth--; continue; }
-    if (depth === 0) tops.push(tag[0]);
-    depth++;
-  }
-  return { tops, depth };
-}
-
 describe('admin SPA markup', () => {
 
   // Tables scroll sideways by one mechanism: a .table-wrap around a real table. A

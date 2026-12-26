@@ -4,7 +4,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 // and the target silently stays at the default 10.
 import { getDb, setSetting } from '../src/db.js';
 import {
-  runRefillOnce, startIcloudPool, stopIcloudPool, rescheduleIcloudPool,
+  runRefillOnce, stopIcloudPool,
 } from '../src/providers/icloud-pool.js';
 import { setCooldown } from '../src/providers/icloud.js';
 

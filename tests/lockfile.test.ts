@@ -15,10 +15,6 @@ type LockEntry = {
 const lock = JSON.parse(
   readFileSync(resolve(process.cwd(), 'package-lock.json'), 'utf-8'),
 ) as { version: string; packages: Record<string, LockEntry> };
-const manifest = JSON.parse(
-  readFileSync(resolve(process.cwd(), 'package.json'), 'utf-8'),
-) as { version: string; dependencies: Record<string, string> };
-const dockerfile = readFileSync(resolve(process.cwd(), 'Dockerfile'), 'utf-8');
 
 // Finds `name` from the package at `from` the way Node does: its own
 // node_modules first, then each enclosing node_modules up to the root.

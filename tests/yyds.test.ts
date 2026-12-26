@@ -6,13 +6,6 @@ import { YydsProvider, isDomainScopeError } from '../src/providers/yyds.js';
 import { app, authHeaders, jsonHeaders, jsonOf } from './helpers/http.js';
 import { UpstreamHttpError } from '../src/errors.js';
 
-interface ImportResponse { imported: number; duplicated: number }
-interface AccountsResponse { accounts: Record<string, unknown>[] }
-interface DeleteResponse { deleted: number }
-interface StatsResponse { total: number; active: number; invalid: number; dailyQuota: number }
-interface StatusResponse { updated: number; enabled: boolean }
-interface WildcardResponse { updated: number; wildcard: boolean }
-
 function insertAccount(apiKey: string, name = '', status = 'active') {
   getDb().prepare(
     `INSERT INTO yyds_accounts (api_key, name, status) VALUES (?, ?, ?)`

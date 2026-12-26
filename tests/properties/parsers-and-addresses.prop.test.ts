@@ -1,49 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import { extractCodes } from '../../src/code-extractor.js';
-import { decodeBody, selectBodyParts, type BodyNode } from '../../src/providers/imap-core.js';
-import { buildAliasAddress, stripPlusTag } from '../../src/providers/outlook.js';
 import { canonicalImapAddress, getDb, IMAP_ADDRESS_KEY_SQL } from '../../src/db.js';
-import { randomSecret } from '../../src/crypto.js';
-
-function assignPartNumbers(node: BodyNode, prefix = '1'): BodyNode {
-  if (!node.childNodes?.length) return { ...node, part: prefix };
-  return {
-    ...node,
-    part: prefix,
-    childNodes: node.childNodes.map((child, idx) => assignPartNumbers(child, `${prefix}.${idx + 1}`)),
-  };
-}
-
-const arbBodyNode: fc.Arbitrary<BodyNode> = fc.letrec((tie) => ({
-  leaf: fc.record({
-    part: fc.constant('1'),
-    type: fc.constantFrom('text/plain', 'text/html', 'TEXT/PLAIN', 'TEXT/HTML', 'application/pdf', 'image/png'),
-    disposition: fc.constantFrom(undefined, 'inline', 'attachment', 'ATTACHMENT'),
-  }),
-  node: fc.oneof(
-    { depthSize: 'small' },
-    tie('leaf'),
-    fc.record({
-      part: fc.constant('1'),
-      type: fc.constantFrom('multipart/alternative', 'multipart/mixed'),
-      disposition: fc.constantFrom(undefined, 'inline', 'attachment', 'ATTACHMENT'),
-      childNodes: fc.array(tie('node'), { minLength: 1, maxLength: 3 }),
-    }),
-  ),
-})).node.map((n) => assignPartNumbers(n as BodyNode));
-
-function collectAttachmentParts(node: BodyNode, insideAttachment = false, out = new Set<string>()): Set<string> {
-  const isAttachment = insideAttachment || (node.disposition ?? '').toLowerCase() === 'attachment';
-  if (!node.childNodes?.length) {
-    if (isAttachment && node.part) out.add(node.part);
-    return out;
-  }
-  for (const child of node.childNodes) {
-    collectAttachmentParts(child, isAttachment, out);
-  }
-  return out;
-}
 
 describe('Property tests: parsers, MIME structure & address invariants (7702670, 68a3b59, 8c4c376, 72110bf)', () => {
 

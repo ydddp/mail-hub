@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'fs';
 import { assertTestPath } from './helpers/test-storage.js';
 import { dirname } from 'path';
 import { app, authHeaders, jsonHeaders } from './helpers/http.js';
-import { getDb, initDb } from '../src/db.js';
+import { getDb } from '../src/db.js';
 import { hashApiKey } from '../src/crypto.js';
 import { trustTokenPath } from '../src/providers/icloud-auth.js';
 

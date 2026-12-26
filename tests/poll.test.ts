@@ -7,9 +7,6 @@ import type { InboxData, Message, MessageDetail } from '../src/providers/base.js
 import { cleanupExpired } from '../src/app.js';
 import { UpstreamHttpError } from '../src/errors.js';
 import { hashApiKey } from '../src/crypto.js';
-import { rateLimiter } from '../src/rate-limiter.js';
-import { TemplateProvider } from '../src/providers/template-provider.js';
-import { BUILTIN_TEMPLATES } from '../src/providers/builtin-templates.js';
 
 function insertFakeInbox(id: string): void {
   getDb().prepare(

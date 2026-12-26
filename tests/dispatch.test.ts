@@ -4,43 +4,9 @@ import { getDb, getRow } from '../src/db.js';
 import { registry } from '../src/providers/registry.js';
 import { FakeProvider } from './helpers/fake-provider.js';
 import { rateLimiter } from '../src/rate-limiter.js';
-import { NoAssetCreatedError, TemplateCreationRecoveryError, UpstreamHttpError } from '../src/errors.js';
-import type { InboxData, ProviderDomainMode } from '../src/providers/base.js';
+import { UpstreamHttpError } from '../src/errors.js';
+import type { InboxData } from '../src/providers/base.js';
 import { ImapProvider } from '../src/providers/imap.js';
-import * as usernames from '../src/username-generator.js';
-import { TemplateProvider } from '../src/providers/template-provider.js';
-import { BUILTIN_TEMPLATES } from '../src/providers/builtin-templates.js';
-import { OutlookProvider } from '../src/providers/outlook.js';
-import { IcloudProvider } from '../src/providers/icloud.js';
-import { YydsProvider } from '../src/providers/yyds.js';
-
-class SlowFakeProvider extends FakeProvider {
-  constructor(opts: ConstructorParameters<typeof FakeProvider>[0] & { delayMs: number }) {
-    super(opts);
-    this.delayMs = opts.delayMs;
-  }
-
-  private readonly delayMs: number;
-
-  override async createInbox(opts?: { domain?: string; username?: string }): Promise<InboxData> {
-    await new Promise((resolve) => setTimeout(resolve, this.delayMs));
-    return super.createInbox(opts);
-  }
-}
-
-class DomainlessFakeProvider extends FakeProvider {
-  getDomainsCount = 0;
-
-  override getDomainMode(): ProviderDomainMode {
-    return 'from_create';
-  }
-
-  override async getDomains(): Promise<string[]> {
-    this.getDomainsCount++;
-    throw new Error('getDomains should not be called for from_create providers');
-  }
-}
-
 class RateLimitedFakeProvider extends FakeProvider {
   constructor(opts: ConstructorParameters<typeof FakeProvider>[0] & { retryAfter?: string }) {
     super(opts);
@@ -59,14 +25,6 @@ class TransientFailingFakeProvider extends FakeProvider {
   override async createInbox(): Promise<InboxData> {
     this.createCount++;
     throw new UpstreamHttpError(`[${this.meta.name}] Create failed: 503`, 503);
-  }
-}
-
-class LocalFailingFakeProvider extends FakeProvider {
-  override async createInbox(): Promise<InboxData> {
-    this.createCount++;
-    // This fake fails before allocating anything, so it can provide proof.
-    throw new NoAssetCreatedError('pool exhausted');
   }
 }
 

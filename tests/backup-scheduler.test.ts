@@ -60,7 +60,6 @@ describe('backup scheduler recovery and lifecycle', () => {
   let settings: Record<string, string>;
   let backups: BackupInfo[];
   let backup: MockInstance<typeof import('../src/db.js')['backupDb']>;
-  let readSetting: MockInstance<typeof import('../src/db.js')['getSetting']>;
   let readBackups: MockInstance<typeof import('../src/db.js')['listBackups']>;
   let timer: MockInstance<typeof setTimeout>;
 
@@ -85,7 +84,7 @@ describe('backup scheduler recovery and lifecycle', () => {
     scheduler = await import('../src/backup-scheduler.js');
     settings = { backup_enabled: '1', backup_interval_hours: '1' };
     backups = [];
-    readSetting = vi.spyOn(database, 'getSetting').mockImplementation((key, fallback = '') => settings[key] ?? fallback);
+    vi.spyOn(database, 'getSetting').mockImplementation((key, fallback = '') => settings[key] ?? fallback);
     readBackups = vi.spyOn(database, 'listBackups').mockImplementation(() => backups);
     backup = vi.spyOn(database, 'backupDb').mockImplementation(async () => completeBackup());
     timer = vi.spyOn(globalThis, 'setTimeout');
@@ -169,5 +168,4 @@ describe('backup scheduler recovery and lifecycle', () => {
     expect(backup).toHaveBeenCalledTimes(1);
   });
 
-  const schedulingErrors = ['enabled setting', 'interval setting', 'directory listing', 'backup stat'] as const;
 });

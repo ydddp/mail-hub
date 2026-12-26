@@ -4,7 +4,6 @@ import { getDb, getRow, setSetting } from '../src/db.js';
 import { registry } from '../src/providers/registry.js';
 import { FakeProvider } from './helpers/fake-provider.js';
 import { IcloudProvider } from '../src/providers/icloud.js';
-import { app, authHeaders } from './helpers/http.js';
 
 afterEach(() => {
   vi.restoreAllMocks();

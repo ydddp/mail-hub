@@ -1,13 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
-import type { TestModule, TestRunEndReason, Vitest } from 'vitest/node';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
+import { describe, expect, it } from 'vitest';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'path';
 import { config } from '../src/config.js';
 import { backupDb, deleteBackup, getDb, listBackups } from '../src/db.js';
 import { trustTokenPath } from '../src/providers/icloud-auth.js';
 import { assertTestPath, createTestDirectory, removeTestPath } from './helpers/test-storage.js';
-import { TestStorageReporter } from './test-storage-reporter.js';
 
 describe('test storage isolation', () => {
   // Loading application modules must already be safe: many suites import

@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, createApiClient } from '../userscript/src/api.js';
 import { AssistantSession } from '../userscript/src/session.js';
 import type {
   ApiClient,
@@ -10,7 +9,6 @@ import type {
 } from '../userscript/src/api.js';
 import { identityId, keyValueSessionStore, memorySessionStore, sessionKey } from '../userscript/src/storage.js';
 import { memoryKeyValueStore } from '../userscript/src/gm.js';
-import { capsuleFor, stageOf } from '../userscript/src/view.js';
 
 /**
  * Ownership invariants that must hold for the whole lifetime of a session.
@@ -50,7 +48,7 @@ function fakeClient(recorded: Recorded, created: CreatedInbox = {
     findInboxes: async () => [],
     waitForCode: async (): Promise<CodeResult> => ({ codes: [], email: null, messageId: null, receivedAt: null }),
     listMessages: async () => [],
-    getMessage: async (inboxId, messageId) => ({
+    getMessage: async (_inboxId, messageId) => ({
       id: messageId,
       from: 'no-reply@discord.com',
       subject: '验证你的邮箱',

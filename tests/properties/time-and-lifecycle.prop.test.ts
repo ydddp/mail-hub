@@ -1,24 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import { parseTimestamp, providerTime, toUtcIso, utcFields } from '../../src/time.js';
+import { providerTime } from '../../src/time.js';
 import {
   isMessageWithinInboxLifetime,
   parseInboxEndTimestamp,
   parseInboxStartTimestamp,
 } from '../../src/inbox-lifecycle.js';
 import { imapLeasesOverlap, overlappingImapLeaseIds } from '../../src/db.js';
-
-const pad2 = (n: number) => String(n).padStart(2, '0');
-
-const arbValidDateParts = fc.record({
-  year: fc.integer({ min: 2000, max: 2035 }),
-  month: fc.integer({ min: 1, max: 12 }),
-  day: fc.integer({ min: 1, max: 28 }),
-  hour: fc.integer({ min: 0, max: 23 }),
-  minute: fc.integer({ min: 0, max: 59 }),
-  second: fc.integer({ min: 0, max: 59 }),
-  ms: fc.integer({ min: 0, max: 999 }),
-});
 
 describe('Property tests: time contract & inbox lifecycle (fb6e598, 151bd0d)', () => {
 

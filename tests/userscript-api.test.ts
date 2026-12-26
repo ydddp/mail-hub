@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ApiError,
-  RequestAbortedError,
-  RequestTimeoutError,
   createApiClient,
-  normalizeBaseUrl,
 } from '../userscript/src/api.js';
 import type { HttpRequest, HttpResponse, HttpSend } from '../userscript/src/gm.js';
 

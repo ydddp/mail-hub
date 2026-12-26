@@ -2,8 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getDb } from '../src/db.js';
 import { app, authHeaders } from './helpers/http.js';
 import { hashApiKey } from '../src/crypto.js';
-import { rateLimiter } from '../src/rate-limiter.js';
-import { fetchAccountMailboxPage, resetTokenCache } from '../src/providers/outlook.js';
+import { fetchAccountMailboxPage } from '../src/providers/outlook.js';
 import { evictClient } from '../src/providers/imap-core.js';
 
 const imap = vi.hoisted(() => ({ validity: '71', selected: 'INBOX', fresh: false, searches: [] as any[], fail: false, reverseDates: false }));

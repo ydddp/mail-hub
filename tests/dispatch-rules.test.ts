@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dispatch } from '../src/dispatcher.js';
-import { getDb, getRow, getSetting, removeNullProviderConfigRows } from '../src/db.js';
+import { getDb, getSetting } from '../src/db.js';
 import { registry } from '../src/providers/registry.js';
 import { rateLimiter } from '../src/rate-limiter.js';
 import { UpstreamHttpError } from '../src/errors.js';
 import { hashApiKey } from '../src/crypto.js';
 import {
   SEEDED_FLAG,
-  computeDefaultOrder,
   evaluateDispatch,
   resolveDispatchOrder,
   seedDispatchRulesFromPriority,
@@ -15,13 +14,6 @@ import {
 import { FakeProvider } from './helpers/fake-provider.js';
 import { app, authHeaders, jsonHeaders } from './helpers/http.js';
 import type { InboxData } from '../src/providers/base.js';
-
-class FailingDomainsProvider extends FakeProvider {
-  override async getDomains(): Promise<string[]> {
-    this.getDomainsCount++;
-    throw new UpstreamHttpError(`[${this.meta.name}] domains 503`, 503);
-  }
-}
 
 class HangingDomainsProvider extends FakeProvider {
   override getDomains(): Promise<string[]> {
@@ -52,12 +44,6 @@ function putRule(service: string, body: unknown, token = 'admin-secret') {
     headers: jsonHeaders(token),
     body: JSON.stringify(body),
   });
-}
-
-async function preview(service?: string, token = 'admin-secret') {
-  const qs = service ? `?for=${encodeURIComponent(service)}` : '';
-  const res = await app.request(`/api/dispatch/preview${qs}`, { headers: authHeaders(token) });
-  return { res, data: await res.json() as { service: string | null; rule: { source: string; others: string }; candidates: Array<{ provider: string; eligible: boolean; reason?: string; cooldownReason?: string | null; nextAvailableAt?: string | null }> } };
 }
 
 describe('dispatch eligibility reasons', () => {

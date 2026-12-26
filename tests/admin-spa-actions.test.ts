@@ -1,6 +1,5 @@
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import { runInNewContext } from 'vm';
 import { describe, expect, it } from 'vitest';
 import { spaFiles } from './helpers/spa-source.js';
 

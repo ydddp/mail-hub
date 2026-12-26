@@ -17,16 +17,6 @@ function stubJson(handler: (url: string, init?: RequestInit) => unknown): void {
   })));
 }
 
-/** Whatever the endpoint, answer with this status and body. */
-function stubStatus(status: number, body: string): void {
-  vi.stubGlobal('fetch', vi.fn(async () => ({
-    ok: status >= 200 && status < 300,
-    status,
-    headers: { get: () => null },
-    text: async () => body,
-  })));
-}
-
 describe('IcloudClient', () => {
   const alias = { hme: 'a@icloud.com', anonymousId: 'anon-a', isActive: true, label: MAILHUB_HME_LABEL, note: '' };
 

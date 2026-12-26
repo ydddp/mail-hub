@@ -4,7 +4,6 @@ import { rateLimiter } from '../src/rate-limiter.js';
 import { BUILTIN_TEMPLATES } from '../src/providers/builtin-templates.js';
 import { registry } from '../src/providers/registry.js';
 import { registerAllProviders } from '../src/providers/index.js';
-import { TemplateProvider } from '../src/providers/template-provider.js';
 import { app, jsonHeaders } from './helpers/http.js';
 
 describe('provider configuration routes', () => {
